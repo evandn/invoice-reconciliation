@@ -72,7 +72,22 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--out", type=Path, required=True, help="outputs directory (from `run`)")
     serve.add_argument("--cache", type=Path, default=None)
     serve.add_argument("--port", type=int, default=8177)
+    calibrate = sub.add_parser(
+        "calibrate", help="confidence calibration report over run artifacts (§8)"
+    )
+    calibrate.add_argument("paths", nargs="*", type=Path, default=[])
+    calibrate.add_argument("--out", type=Path, required=True, help="outputs directory")
     args = parser.parse_args(argv)
+
+    if args.command == "calibrate":
+        from .calibrate import calibration_rows, write_calibration_report
+
+        report_path = args.out / "report" / "calibration.csv"
+        write_calibration_report(args.out, report_path)
+        for row in calibration_rows(args.out):
+            print(f"{row['field']:12} {row['band']:24} {row['verdict']:16} {row['count']}")
+        print(f"written: {report_path}")
+        return 0
 
     zips = _zip_paths(args.paths)
     if not zips:

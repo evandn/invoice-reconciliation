@@ -19,11 +19,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .audit import AuditLog
+from .dataset import DatasetStore
 from .extract import pdf_sha256
 from .fsatomic import atomic_write_text
 from .ledger import FolderLedger, LedgerRow, load_folder_ledger
 from .pairing import pair_folder, report_to_dict
 from .render import RenderCache
+from .templates import TemplateStore
 from .writeback import Correction, write_corrections
 from .zipwalk import Batch, scan_batch
 
@@ -57,6 +59,8 @@ class ReviewState:
             self.batches[batch.batch_date] = batch
         self.render_cache = RenderCache((cache_dir or out_dir / "cache") / "renders", dpi=200)
         self.audit = AuditLog(out_dir / "audit.jsonl")
+        self.templates = TemplateStore(out_dir / "templates")
+        self.dataset = DatasetStore(out_dir / "dataset")
         self._decisions_path = out_dir / "state" / "decisions.json"
         self.decisions: list[dict[str, Any]] = (
             json.loads(self._decisions_path.read_text(encoding="utf-8"))
@@ -235,6 +239,25 @@ def create_app(
             old=str(result["verdicts"].get(body.field, {}).get("detail", "")),
             new=body.new_value or "",
             evidence_ref=f"artifacts/{body.group_id}",
+        )
+        # Each human decision updates three things at once (§11): the
+        # corrections state (exported to Excel), the vendor template, and the
+        # training dataset.
+        if body.field == "vendor" and body.action in ("use_pdf", "edit") and body.new_value:
+            state.templates.confirm_alias(str(result["payee_code"]), body.new_value)
+        batch, entity, _ = body.group_id.split("/", 2)
+        pdf_bytes = state.pdf_bytes(batch, str(result["pdf"]))
+        state.dataset.record(
+            result=result,
+            sha=pdf_sha256(pdf_bytes),
+            entity=entity,
+            batch_date=batch,
+            gold=True,
+            correction=(
+                {"field": body.field, "pre": "", "post": body.new_value}
+                if body.new_value
+                else None
+            ),
         )
         return {"ok": True}
 

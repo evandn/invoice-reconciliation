@@ -26,6 +26,7 @@ from .preflight import record_duplicates
 from .render import RenderCache
 from .routing import classify_pdf
 from .scanverify import verify_scanned_group
+from .templates import TemplateStore
 from .tokens import Token
 from .vendor import alias_variants
 from .verify import GroupResult, verify_group
@@ -72,6 +73,7 @@ def run_headless(
     ocr_cache = OcrCache(cache_root / "ocr")
     artifacts = ArtifactStore(out_dir / "artifacts")
     store = DuplicateStore(out_dir / "state" / "duplicates.json")
+    templates = TemplateStore(out_dir / "templates")
     readers = (_LazyReader("rapidocr"), _LazyReader("tesseract"))
     summary = RunSummary()
 
@@ -129,7 +131,11 @@ def run_headless(
                         continue
                     gid = f"{report.batch}/{report.entity}/{pairing.invoice_no_raw}"
                     group = groups[pairing.invoice_no_raw]
-                    payee_aliases = frozenset(aliases[group.payee_code])
+                    # Template aliases are priors extending (never replacing)
+                    # the ledger alias set (§10).
+                    payee_aliases = frozenset(aliases[group.payee_code]) | templates.aliases_for(
+                        group.payee_code
+                    )
                     route = classify_pdf(pdf_bytes)
                     if route.route == "digital":
                         result = verify_group(
@@ -155,6 +161,12 @@ def run_headless(
                             readers=readers,
                         )
                     artifacts.save_result(report.batch, report.entity, sha, result)
+                    if result.triage == "verified":
+                        templates.record_verified(
+                            group.payee_code,
+                            vendor_ledger_name=group.vendor,
+                            subset_billing=result.amount_ladder_step == 2,
+                        )
                     rows.append(_report_row(result))
                     _count_triage(summary, result.triage, result.group_id)
         _write_batch_csv(out_dir / "report" / f"{batch.batch_date}.csv", rows)
