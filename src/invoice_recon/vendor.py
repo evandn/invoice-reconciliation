@@ -26,17 +26,25 @@ _PUNCT_RE = re.compile(r"[^a-z0-9& ]+")
 MATCH_THRESHOLD = 85.0
 
 
+_PAREN_RE = re.compile(r"\([^)]*\)")
+
+
 def _clean(part: str) -> str:
-    s = _LEGAL_RE.sub(" ", part.lower())
+    # Apostrophes vanish (Cahill's ↔ Cahills), they never separate tokens.
+    s = part.lower().replace("'", "").replace("’", "")
+    s = _LEGAL_RE.sub(" ", s)
     s = _PUNCT_RE.sub(" ", s)
     return " ".join(s.split())
 
 
 def alias_variants(vendor_string: str) -> frozenset[str]:
-    """Both sides of dba/aka splits, legal suffixes stripped."""
+    """Both sides of dba/aka splits, legal suffixes stripped, plus a variant
+    without parenthesized AP qualifiers ('(SO CAL)' is a region tag, not part
+    of the printed name)."""
     parts = _CONNECTOR_RE.split(vendor_string)
     variants = {_clean(p) for p in parts if _clean(p)}
     variants.add(_clean(vendor_string))
+    variants.add(_clean(_PAREN_RE.sub(" ", vendor_string)))
     return frozenset(v for v in variants if len(v) >= 3)
 
 
@@ -58,9 +66,26 @@ class VendorMatch:
     bbox: Bbox | None = None
 
 
+def _merge_bbox(a: Bbox | None, b: Bbox | None) -> Bbox | None:
+    if a is None or b is None:
+        return a or b
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
 def match_vendor(aliases: frozenset[str], lines: list[SourceLine]) -> VendorMatch | None:
+    # Company names wrap across visual lines (WSF prints 'Western States' /
+    # 'Fire Protection Co.' on two): also try consecutive-line joins.
+    joined_pairs = [
+        SourceLine(
+            f"{a.text} {b.text}",
+            a.page,
+            _merge_bbox(a.bbox, b.bbox) if a.page == b.page else a.bbox,
+        )
+        for a, b in zip(lines, lines[1:])
+        if a.page == b.page
+    ]
     best: VendorMatch | None = None
-    for source in lines:
+    for source in list(lines) + joined_pairs:
         line = _clean(source.text)
         if len(line) < 3:
             continue

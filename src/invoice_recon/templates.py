@@ -23,6 +23,9 @@ class VendorTemplate:
     vendor_ledger_names: list[str] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)  # human-confirmed PDF strings
     subset_billing: bool = False
+    # Human approved an AP-decoration invoice-# tier (trailing punct, (N),
+    # -N) for this code — subsequent deep-tier matches verify silently.
+    accepts_deep_id_tiers: bool = False
     invoices_seen: int = 0
     last_updated: str = ""
     version: int = 0
@@ -71,6 +74,13 @@ class TemplateStore:
         if printed_name not in template.aliases:
             template.aliases.append(printed_name)
         self._save(template)
+
+    def confirm_deep_id_tier(self, payee_code: str) -> None:
+        """A human approved an AP-decoration invoice-# match for this code."""
+        template = self.load(payee_code)
+        if not template.accepts_deep_id_tiers:
+            template.accepts_deep_id_tiers = True
+            self._save(template)
 
     def aliases_for(self, payee_code: str) -> frozenset[str]:
         template = self.load(payee_code)

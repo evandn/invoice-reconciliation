@@ -279,6 +279,16 @@ def create_app(
         # training dataset.
         if body.field == "vendor" and body.action in ("use_pdf", "edit") and body.new_value:
             state.templates.confirm_alias(str(result["payee_code"]), body.new_value)
+        # Approving an AP-decoration invoice-# match teaches the template the
+        # vendor's convention — later ones verify silently (§10).
+        invoice_verdict = result["verdicts"].get("invoice_no", {})
+        if (
+            body.field == "invoice_no"
+            and body.action == "keep_excel"
+            and invoice_verdict.get("verdict") == "match"
+            and invoice_verdict.get("detail") in ("punct", "paren-n", "dash-n")
+        ):
+            state.templates.confirm_deep_id_tier(str(result["payee_code"]))
         batch, entity, _ = body.group_id.split("/", 2)
         pdf_bytes = state.pdf_bytes(batch, str(result["pdf"]))
         state.dataset.record(

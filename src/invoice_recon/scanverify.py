@@ -174,6 +174,7 @@ def verify_scanned_group(
     render_cache: RenderCache,
     ocr_cache: OcrCache,
     readers: tuple[OcrReader, OcrReader],
+    deep_tier_trusted: bool = False,
 ) -> GroupResult:
     primary_reader, second_reader = readers
     sha = pdf_sha256(pdf_bytes)
@@ -183,7 +184,7 @@ def verify_scanned_group(
     cands = FieldCandidates(primary)
     amount, ladder_step = _verify_amount(group, cands)
     amount = _corroborate(amount, f"{group.expected_total:.2f}", primary, second)
-    invoice_no = _verify_invoice_no(group, cands)
+    invoice_no = _verify_invoice_no(group, cands, deep_tier_trusted)
     invoice_no = _corroborate(invoice_no, group.invoice_no_raw, primary, second)
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     if date.verdict == "mismatch":

@@ -131,8 +131,9 @@ def run_headless(
                         continue
                     gid = f"{report.batch}/{report.entity}/{pairing.invoice_no_raw}"
                     group = groups[pairing.invoice_no_raw]
-                    # Template aliases are priors extending (never replacing)
-                    # the ledger alias set (§10).
+                    # Template knowledge enters as priors, never overrides
+                    # (§10): extra aliases and the deep-tier convention.
+                    template = templates.load(group.payee_code)
                     payee_aliases = frozenset(aliases[group.payee_code]) | templates.aliases_for(
                         group.payee_code
                     )
@@ -147,6 +148,7 @@ def run_headless(
                             vendor_ocr=_vendor_ocr_fn(
                                 pdf_bytes, sha, render_cache, ocr_cache, readers[0]
                             ),
+                            deep_tier_trusted=template.accepts_deep_id_tiers,
                         )
                     else:
                         result = verify_scanned_group(
@@ -159,6 +161,7 @@ def run_headless(
                             render_cache=render_cache,
                             ocr_cache=ocr_cache,
                             readers=readers,
+                            deep_tier_trusted=template.accepts_deep_id_tiers,
                         )
                     artifacts.save_result(report.batch, report.entity, sha, result)
                     if result.triage == "verified":

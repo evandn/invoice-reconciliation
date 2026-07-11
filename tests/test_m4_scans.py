@@ -119,6 +119,16 @@ def test_scan_amounts_overall(scan_results: dict[str, GroupResult]) -> None:
 # discrepancies; the group-level check is authority.
 
 
+def test_wsf_wrapped_letterhead_vendor_matches(
+    scan_results: dict[str, GroupResult],
+) -> None:
+    # 'Western States' / 'Fire Protection Co.' wrap across two OCR lines and
+    # the ledger adds a '(SO CAL)' qualifier — joined-pair matching + the
+    # paren-stripped alias variant recover it (M6 walkthrough round 3).
+    wsf = scan_results["04012026/ARE/WSF763815"]
+    assert wsf.verdicts["vendor"].verdict == "match"
+
+
 def test_smith_fire_dropped_zero_surfaces_printed_id(
     scan_results: dict[str, GroupResult],
 ) -> None:

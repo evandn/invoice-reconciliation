@@ -189,6 +189,56 @@ def test_t22_rubicon_logo_vendor(corpus_results: dict[str, GroupResult]) -> None
 # Eye raises the informational flag (alias-quieting is M7).
 
 
+def test_vendor_apostrophe_and_wrapped_names(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # Cahills: ledger 'Cahills Plumbing Inc.' vs printed "Cahill's Plumbing &
+    # Heating Inc." — apostrophes fold away (M6 walkthrough round 3).
+    cahills = next(r for r in corpus_results.values() if r.group_id.endswith("/26-947"))
+    assert cahills.verdicts["vendor"].verdict == "match"
+
+
+def test_silverstate_handwritten_letter_spaced_date(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # The handwritten date extracts as single-char tokens '5 - 1 - 2 6';
+    # run-coalescing reconstructs 5-1-26 → 2026-05-01 (M6 walkthrough round 3).
+    silver = corpus_results["05122026/AFI/23145"]
+    assert silver.verdicts["date"].verdict == "match"
+    assert silver.verdicts["date"].bbox is not None
+
+
+def test_deep_tier_trust_quiets_ap_decoration(
+    corpus_results: dict[str, GroupResult], corpus_ledgers: "dict[str, object]"
+) -> None:
+    # Advanco 41818-1 matches at the dash-n tier: conf 0.88 → couldnt-verify
+    # on first sight (deep tiers score low, §8). Once the template records the
+    # convention, the same evidence verifies silently (§10 priors).
+    import zipfile
+
+    from invoice_recon.extract import extract_native
+    from invoice_recon.fields import FieldCandidates
+    from invoice_recon.ledger import FolderLedger
+    from invoice_recon.pairing import build_groups, pair_folder
+    from invoice_recon.verify import _verify_invoice_no
+
+    advanco = corpus_results["04012026/SLF/41818-1"]
+    assert advanco.verdicts["invoice_no"].detail == "dash-n"
+    assert advanco.triage == "couldnt-verify"  # first occurrence: light review
+
+    ledger = corpus_ledgers["04012026/04012026SLFPayable"]
+    assert isinstance(ledger, FolderLedger)
+    report = pair_folder(ledger)
+    groups = build_groups(ledger)
+    pairing = next(g for g in report.groups if g.invoice_no_raw == "41818-1")
+    assert pairing.pdf is not None
+    with zipfile.ZipFile(ledger.folder.zip_path) as zf:
+        cands = FieldCandidates(extract_native(zf.read(pairing.pdf)))
+    trusted = _verify_invoice_no(groups["41818-1"], cands, deep_tier_trusted=True)
+    assert trusted.verdict == "match"
+    assert trusted.confidence >= 0.9  # verified band once the template knows
+
+
 def test_vendor_name_only_in_graphic_logo_reads_via_ocr(
     corpus_results: dict[str, GroupResult],
 ) -> None:

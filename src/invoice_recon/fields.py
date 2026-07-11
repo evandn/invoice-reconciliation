@@ -202,19 +202,33 @@ class FieldCandidates:
                         self.ids.append(make())
 
     def _scan_letter_spaced(self, line: Line, prev_line: Line | None) -> None:
-        """Letter-spaced print emits one token per character (Silverstate:
-        ``2 3 1 4 5``). Coalesce runs of ≥4 single-char tokens, split at
-        digit/letter transitions, into synthetic id candidates."""
+        """Letter-spaced and handwritten print emits one token per character
+        (Silverstate: ``2 3 1 4 5``; its handwritten date ``5 - 1 - 2 6``).
+        Coalesce runs of ≥4 single-char tokens: the joined run becomes a date
+        candidate when it parses, and digit/letter segments become synthetic
+        id candidates."""
         run: list[Token] = []
 
         def flush() -> None:
             if len(run) >= 4:
+                bbox_all = _span_bbox(tuple(run))
+                left, above = _contexts(line, 0, bbox_all, prev_line)
+                joined = "".join(t.text for t in run)
+                readings = date_readings(joined)
+                if readings:
+                    self.dates.append(
+                        DateCandidate(
+                            readings,
+                            Candidate(joined, line.page, bbox_all, line.index, left, above),
+                        )
+                    )
                 for _, segment_iter in groupby(run, key=lambda t: t.text.isdigit()):
-                    segment = tuple(segment_iter)
+                    segment = tuple(t for t in segment_iter if t.text.isalnum())
+                    if not segment:
+                        continue
                     text = "".join(t.text for t in segment)
                     if any(c.isdigit() for c in text) and not is_decoy_shape(text):
                         bbox = _span_bbox(segment)
-                        left, above = _contexts(line, 0, bbox, prev_line)
                         self.ids.append(
                             Candidate(
                                 text=text,
@@ -228,7 +242,7 @@ class FieldCandidates:
             run.clear()
 
         for token in line.tokens:
-            if len(token.text) == 1 and token.text.isalnum():
+            if len(token.text) == 1 and (token.text.isalnum() or token.text in "-/"):
                 run.append(token)
             else:
                 flush()

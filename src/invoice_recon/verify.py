@@ -7,13 +7,14 @@ a false match is the one unforgivable output (§1, §5.4).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Callable, Literal
 
 from . import gazetteer
 from .extract import Extraction
-from .fields import AmountCandidate, Candidate, DateCandidate, FieldCandidates
+from .fields import AmountCandidate, Candidate, DateCandidate, FieldCandidates, Line
 from .invmatch import invoice_no_match
 from .pairing import InvoiceGroup
 from .parsing import DateReading
@@ -36,6 +37,11 @@ _TIER_CONFIDENCE = {
     "prefix": 0.85,
     "leading-zero": 0.85,
 }
+# AP-decoration tiers sit below the verified band on a vendor's first
+# occurrence (light review); once a human approves one, the payee template
+# records the convention and they verify silently (§10 priors).
+_AP_DECORATION_TIERS = frozenset({"punct", "paren-n", "dash-n"})
+_TRUSTED_TIER_CONFIDENCE = 0.92
 
 VendorOcrFn = Callable[[], "tuple[Token, ...]"]
 """Lazy OCR of the letterhead region → tokens with text, confidence, bbox."""
@@ -230,7 +236,9 @@ def _subset_reconcile(
     )
 
 
-def _verify_invoice_no(group: InvoiceGroup, cands: FieldCandidates) -> FieldVerdict:
+def _verify_invoice_no(
+    group: InvoiceGroup, cands: FieldCandidates, deep_tier_trusted: bool = False
+) -> FieldVerdict:
     tier_rank = {tier: rank for rank, tier in enumerate(_TIER_CONFIDENCE)}
     best: tuple[int, str, Candidate] | None = None
     for cand in cands.ids:
@@ -263,7 +271,10 @@ def _verify_invoice_no(group: InvoiceGroup, cands: FieldCandidates) -> FieldVerd
             )
         return FieldVerdict("unverified", 0.3, "ledger id not found in PDF")
     _, tier, cand = best
-    return FieldVerdict("match", _TIER_CONFIDENCE[tier], tier, cand.page, cand.bbox)
+    confidence = _TIER_CONFIDENCE[tier]
+    if deep_tier_trusted and tier in _AP_DECORATION_TIERS:
+        confidence = max(confidence, _TRUSTED_TIER_CONFIDENCE)
+    return FieldVerdict("match", confidence, tier, cand.page, cand.bbox)
 
 
 def _assign_invoice_no(cands: FieldCandidates) -> Candidate | None:
@@ -444,7 +455,44 @@ def _verify_vendor(
                 default=0.0,
             )
             return FieldVerdict("match", conf, "ocr-logo", ocr_match.page, ocr_match.bbox)
+    # Suggest the likeliest company-name line so the reviewer can confirm the
+    # alias in one click (feeds the §10 template — the cold-start loop).
+    suggestion = _suggest_vendor_line(cands)
+    if suggestion is not None:
+        return FieldVerdict(
+            "unverified",
+            0.4,
+            f"vendor string not found; PDF prints {suggestion.text.strip()!r} in the "
+            "letterhead — Use PDF to confirm it as an alias",
+            suggestion.page,
+            suggestion.bbox,
+        )
     return FieldVerdict("unverified", 0.4, "vendor string not found — soft flag")
+
+
+_LEGAL_SUFFIX_RE = re.compile(
+    r"\b(?:inc|llc|ltd|corp|corporation|company|co)\b\.?", re.IGNORECASE
+)
+_NOT_VENDOR_RE = re.compile(
+    r"\b(?:bill to|ship to|sold to|remit|c/o|customer)\b", re.IGNORECASE
+)
+
+
+def _suggest_vendor_line(cands: FieldCandidates) -> Line | None:
+    """Heuristic: the topmost page-1 line carrying a legal-suffix token that
+    is not inside a bill-to/remit block — likeliest to be the issuing
+    company's name (§A.7 warns those blocks name *other* companies)."""
+    page_lines = [line for line in cands.lines if line.page == 1 and line.y_center < 400]
+    for index, line in enumerate(page_lines):
+        if not _LEGAL_SUFFIX_RE.search(line.text):
+            continue
+        neighborhood = " ".join(
+            l.text for l in page_lines[max(0, index - 2) : index + 1]
+        )
+        if _NOT_VENDOR_RE.search(neighborhood):
+            continue
+        return line
+    return None
 
 
 def verify_group(
@@ -455,11 +503,12 @@ def verify_group(
     extraction: Extraction,
     aliases: frozenset[str],
     vendor_ocr: VendorOcrFn | None = None,
+    deep_tier_trusted: bool = False,
 ) -> GroupResult:
     cands = FieldCandidates(extraction)
 
     amount, ladder_step = _verify_amount(group, cands)
-    invoice_no = _verify_invoice_no(group, cands)
+    invoice_no = _verify_invoice_no(group, cands, deep_tier_trusted)
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     vendor = _verify_vendor(group, aliases, cands, vendor_ocr)
 

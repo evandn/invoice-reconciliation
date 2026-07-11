@@ -18,15 +18,18 @@ export interface Highlight {
   kind: "pdf" | "excel";
 }
 
+const HIGHLIGHT_PAD = 5; // px breathing room so the border never covers glyphs
+
 function boxStyle(
   bbox: [number, number, number, number],
   size: { w: number; h: number },
+  pad = 0,
 ) {
   return {
-    left: (bbox[0] / 1000) * size.w,
-    top: (bbox[1] / 1000) * size.h,
-    width: Math.max(8, ((bbox[2] - bbox[0]) / 1000) * size.w),
-    height: Math.max(8, ((bbox[3] - bbox[1]) / 1000) * size.h),
+    left: (bbox[0] / 1000) * size.w - pad,
+    top: (bbox[1] / 1000) * size.h - pad,
+    width: Math.max(8, ((bbox[2] - bbox[0]) / 1000) * size.w) + 2 * pad,
+    height: Math.max(8, ((bbox[3] - bbox[1]) / 1000) * size.h) + 2 * pad,
   };
 }
 
@@ -103,7 +106,9 @@ export function PdfViewer({
   }, [doc, page, zoom]);
 
   const visible = size
-    ? highlights.filter((h) => h.page === page).map((h) => ({ h, style: boxStyle(h.bbox, size) }))
+    ? highlights
+        .filter((h) => h.page === page)
+        .map((h) => ({ h, style: boxStyle(h.bbox, size, HIGHLIGHT_PAD) }))
     : [];
   const primaryStyle = visible.find((v) => v.h === primary)?.style ?? visible[0]?.style;
 

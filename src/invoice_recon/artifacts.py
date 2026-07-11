@@ -15,8 +15,9 @@ from .verify import GroupResult
 # Bump when verdict semantics change: stale artifacts then re-verify instead
 # of resuming (v2: grounded vendor matches + suggested invoice ids; v3:
 # Excel-value locations on date mismatches, letterhead OCR whenever native
-# vendor search fails).
-ARTIFACT_VERSION = 3
+# vendor search fails; v4: apostrophe/paren-fold + wrapped-line vendor
+# matching, letter-spaced dates, vendor-line suggestions, deep-tier trust).
+ARTIFACT_VERSION = 4
 
 
 class ArtifactStore:
