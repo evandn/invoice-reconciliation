@@ -1,0 +1,131 @@
+"""M4 acceptance tests T15/T16 — scan & garbled verification via two-engine OCR."""
+
+import zipfile
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from invoice_recon.ledger import FolderLedger
+from invoice_recon.verify import GroupResult
+
+
+@pytest.fixture(scope="module")
+def scan_results(
+    corpus_ledgers: dict[str, FolderLedger],
+) -> dict[str, GroupResult]:
+    """Verify every scan/garbled-routed paired group in the corpus."""
+    from invoice_recon.ocr import RapidOcrReader, TesseractReader
+    from invoice_recon.ocrcache import OcrCache
+    from invoice_recon.pairing import build_groups, pair_folder
+    from invoice_recon.render import RenderCache
+    from invoice_recon.routing import classify_pdf
+    from invoice_recon.scanverify import verify_scanned_group
+    from invoice_recon.vendor import alias_variants
+
+    aliases: dict[str, set[str]] = {}
+    for led in corpus_ledgers.values():
+        for row in led.rows:
+            aliases.setdefault(row.payee_code, set()).update(alias_variants(row.vendor))
+
+    cache_root = Path(__file__).parent / ".cache"
+    render_cache = RenderCache(cache_root / "renders", dpi=200)
+    ocr_cache = OcrCache(cache_root / "ocr")
+    rapid, tess = RapidOcrReader(), TesseractReader()
+
+    results: dict[str, GroupResult] = {}
+    for ledger in corpus_ledgers.values():
+        report = pair_folder(ledger)
+        groups = build_groups(ledger)
+        with zipfile.ZipFile(ledger.folder.zip_path) as zf:
+            for pairing in report.groups:
+                if pairing.pdf is None:
+                    continue
+                pdf_bytes = zf.read(pairing.pdf)
+                route = classify_pdf(pdf_bytes)
+                if route.route == "digital":
+                    continue
+                gid = f"{report.batch}/{report.entity}/{pairing.invoice_no_raw}"
+                group = groups[pairing.invoice_no_raw]
+                results[gid] = verify_scanned_group(
+                    group_id=gid,
+                    group=group,
+                    pdf=pairing.pdf,
+                    pdf_bytes=pdf_bytes,
+                    route=route,
+                    aliases=frozenset(aliases[group.payee_code]),
+                    render_cache=render_cache,
+                    ocr_cache=ocr_cache,
+                    readers=(rapid, tess),
+                )
+    return results
+
+
+def test_scan_fixture_covers_all_non_digital_groups(
+    scan_results: dict[str, GroupResult],
+) -> None:
+    assert len(scan_results) == 60  # 58 scans + 2 garbled
+
+
+# T15 — Scanned splits via OCR: portions and totals located with high conf.
+
+
+def test_t15_wsf782841_portions_and_total(scan_results: dict[str, GroupResult]) -> None:
+    r = scan_results["06232026/SLF/WSF782841"]
+    assert r.verdicts["amount"].verdict == "match"
+    assert r.verdicts["amount"].bbox is not None
+    portions = r.evidence["portions"]
+    assert isinstance(portions, list)
+    assert {amount for amount, _ in portions} == {"170.00", "600.00"}
+    assert all(bbox is not None for _, bbox in portions)
+    assert r.expected_total == Decimal("770.00")
+
+
+def test_t15_wsf782848_all_four_portions(scan_results: dict[str, GroupResult]) -> None:
+    r = scan_results["06232026/SLF/WSF782848"]
+    assert r.expected_total == Decimal("2870.00")
+    assert r.verdicts["amount"].verdict == "match"
+    assert r.verdicts["amount"].confidence >= 0.99
+    portions = r.evidence["portions"]
+    assert isinstance(portions, list)
+    assert len(portions) == 4
+    assert all(bbox is not None for _, bbox in portions)
+
+
+def test_garbled_wsf_pdfs_verify_via_ocr(scan_results: dict[str, GroupResult]) -> None:
+    garbled = [r for r in scan_results.values() if r.route == "garbled"]
+    assert len(garbled) == 2
+    for r in garbled:
+        assert r.verdicts["amount"].verdict == "match", r.group_id
+        assert r.verdicts["invoice_no"].verdict == "match", r.group_id
+
+
+def test_scan_amounts_overall(scan_results: dict[str, GroupResult]) -> None:
+    matched = [r for r in scan_results.values() if r.verdicts["amount"].verdict == "match"]
+    # Scans OCR at ≥0.998 on this corpus (§7 D4) — expect near-total coverage;
+    # anything unmatched must degrade safely, never to a false verdict.
+    assert len(matched) >= 55
+    # No scan group reaches verified-mismatch: the corpus's one candidate
+    # (17628, printed 5-22-26 read by a single engine vs ledger 5/27) is a
+    # single-glyph human check, not a confident mismatch (§8).
+    mismatched = [r.group_id for r in scan_results.values() if r.triage == "verified-mismatch"]
+    assert mismatched == []
+    seventeen = scan_results["05292026/SWF/17628"]
+    assert seventeen.triage == "couldnt-verify"
+    assert "single OCR source" in seventeen.verdicts["date"].detail
+
+
+# T16 — Portion softness: unprinted portions on text-native splits are not
+# discrepancies; the group-level check is authority.
+
+
+def test_t16_unprinted_portions_are_not_discrepancies(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    elevator = corpus_results["07072026/AFI/100402284890"]
+    assert elevator.amount_ladder_step == 1  # group Σ printed; portions absent
+    assert elevator.verdicts["amount"].verdict == "match"
+    assert elevator.triage != "verified-mismatch"
+
+    multi_row = [r for r in corpus_results.values() if len(r.verdicts) and r.amount_ladder_step in (1, 2)]
+    assert all(r.verdicts["amount"].verdict == "match" for r in multi_row)
