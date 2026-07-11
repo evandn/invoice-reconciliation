@@ -13,8 +13,10 @@ from .fsatomic import atomic_write_text
 from .verify import GroupResult
 
 # Bump when verdict semantics change: stale artifacts then re-verify instead
-# of resuming (e.g. v2 added grounded vendor matches + suggested invoice ids).
-ARTIFACT_VERSION = 2
+# of resuming (v2: grounded vendor matches + suggested invoice ids; v3:
+# Excel-value locations on date mismatches, letterhead OCR whenever native
+# vendor search fails).
+ARTIFACT_VERSION = 3
 
 
 class ArtifactStore:

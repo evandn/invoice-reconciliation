@@ -68,6 +68,7 @@ class ReviewState:
             else []
         )
         self._ledgers: dict[tuple[str, str], FolderLedger] = {}
+        self._ocr_bits: tuple[Any, Any] | None = None
 
     def save_decisions(self) -> None:
         atomic_write_text(self._decisions_path, json.dumps(self.decisions, indent=1))
@@ -114,6 +115,28 @@ class ReviewState:
             raise HTTPException(404, f"{member} is not a PDF of batch {batch}")
         with zipfile.ZipFile(b.zip_path) as zf:
             return zf.read(member)
+
+    def all_tokens(self, pdf_data: bytes) -> "tuple[Any, ...]":
+        from .extract import extract_native
+        from .ocrcache import OcrCache
+        from .pipeline import _LazyReader
+        from .routing import classify_pdf
+        from .scanverify import ocr_extraction
+
+        route = classify_pdf(pdf_data)
+        if route.route == "digital":
+            extraction = extract_native(pdf_data)
+        else:
+            if self._ocr_bits is None:
+                self._ocr_bits = (
+                    OcrCache(self.render_cache.root.parent / "ocr"),
+                    _LazyReader("rapidocr"),
+                )
+            ocr_cache, reader = self._ocr_bits
+            extraction = ocr_extraction(
+                pdf_data, pdf_sha256(pdf_data), route, self.render_cache, ocr_cache, reader
+            )
+        return tuple(t for p in extraction.pages for t in p.tokens)
 
 
 def _row_payload(row: LedgerRow) -> dict[str, Any]:
@@ -209,6 +232,17 @@ def create_app(
         data = state.pdf_bytes(batch, member)
         png = state.render_cache.page_png(data, pdf_sha256(data), page)
         return Response(png, media_type="image/png")
+
+    @app.get("/api/tokens")
+    def tokens(batch: str, member: str) -> list[dict[str, Any]]:
+        """Every text token with its 0–1000 box — powers the selectable text
+        layer over the viewer (native text on digital PDFs, OCR tokens on
+        scans, so scanned invoices are copyable too)."""
+        data = state.pdf_bytes(batch, member)
+        return [
+            {"text": t.text, "page": t.page, "bbox": list(t.bbox)}
+            for t in state.all_tokens(data)
+        ]
 
     @app.post("/api/decision")
     def decision(body: DecisionIn) -> dict[str, Any]:

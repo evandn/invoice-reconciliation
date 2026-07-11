@@ -189,6 +189,19 @@ def test_t22_rubicon_logo_vendor(corpus_results: dict[str, GroupResult]) -> None
 # Eye raises the informational flag (alias-quieting is M7).
 
 
+def test_vendor_name_only_in_graphic_logo_reads_via_ocr(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # ABM prints a text-rich letterhead but its name only inside the logo —
+    # a text-presence gate must not skip the OCR fallback (M6 walkthrough).
+    abm = next(
+        r for r in corpus_results.values() if r.group_id.endswith("/10000697176")
+    )
+    assert abm.verdicts["vendor"].verdict == "match"
+    assert abm.verdicts["vendor"].detail == "ocr-logo"
+    assert abm.verdicts["vendor"].bbox is not None
+
+
 def test_t23_vendor_rename_and_soft_flag(
     corpus_results: dict[str, GroupResult],
 ) -> None:

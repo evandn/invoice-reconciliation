@@ -59,7 +59,11 @@ class FieldVerdict:
     confidence: float
     detail: str = ""
     page: int | None = None
-    bbox: Bbox | None = None
+    bbox: Bbox | None = None  # where the PDF's own (assigned) value sits
+    # Where the *Excel* value appears in the PDF, when it does — e.g. a
+    # mismatched ledger date that turns out to be printed as the Due Date.
+    excel_page: int | None = None
+    excel_bbox: Bbox | None = None
 
 
 @dataclass(frozen=True)
@@ -357,12 +361,30 @@ def _verify_date(
             "month-only, different month" if reading.month_only else "yearless date",
             assigned.candidate.page, assigned.candidate.bbox,
         )
+    # The ledger's date often IS printed — just as a different field (Climatec
+    # keyed the Due Date). Ground it so the reviewer sees both sides.
+    excel_hit = next(
+        (
+            d
+            for d in cands.dates
+            if len(d.readings) == 1
+            and not d.readings[0].month_only
+            and not d.readings[0].yearless
+            and d.readings[0].value == excel
+        ),
+        None,
+    )
+    detail = f"printed {reading.value.isoformat()} vs ledger {excel.isoformat()}"
+    if excel_hit is not None and excel_hit.candidate.context:
+        detail += f"; the ledger's date appears near '{excel_hit.candidate.context.strip()}'"
     return FieldVerdict(
         "mismatch",
         0.9,
-        f"printed {reading.value.isoformat()} vs ledger {excel.isoformat()}",
+        detail,
         assigned.candidate.page,
         assigned.candidate.bbox,
+        excel_page=excel_hit.candidate.page if excel_hit else None,
+        excel_bbox=excel_hit.candidate.bbox if excel_hit else None,
     )
 
 
@@ -392,22 +414,6 @@ def _assign_date(
     return None
 
 
-_LOGO_BAND_Y = 140  # letterhead band: top ~14% of page 1
-_LOGO_BAND_X = 600  # left two-thirds — where a printed vendor name would sit
-
-
-def _logo_band_is_graphical(cands: FieldCandidates) -> bool:
-    """True when the top-left letterhead band carries no native text — the
-    signature of a wordmark logo (Rubicon). Text-rich letterheads that simply
-    don't match would OCR back the same strings, so they skip the fallback."""
-    return not any(
-        token.bbox[0] < _LOGO_BAND_X and (token.bbox[1] + token.bbox[3]) / 2 < _LOGO_BAND_Y
-        for line in cands.lines
-        if line.page == 1
-        for token in line.tokens
-    )
-
-
 def _verify_vendor(
     group: InvoiceGroup,
     aliases: frozenset[str],
@@ -422,8 +428,12 @@ def _verify_vendor(
     )
     if native is not None:
         return FieldVerdict("match", native.score / 100, "native", native.page, native.bbox)
-    # OCR only fills gaps where the text layer is silent (§8 one-source-only).
-    if vendor_ocr is not None and _logo_band_is_graphical(cands):
+    # OCR the letterhead whenever native search fails: many vendors (ABM)
+    # print a text-rich letterhead but their *name* only inside the graphic
+    # logo, so a text-presence gate would wrongly skip them (§8
+    # one-source-only). Results cache per (sha, region, engine) — the cost is
+    # paid once per PDF, ever.
+    if vendor_ocr is not None:
         tokens = vendor_ocr()
         ocr_match = match_vendor(
             aliases, [SourceLine(t.text, t.page, t.bbox) for t in tokens]

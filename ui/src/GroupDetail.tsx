@@ -3,7 +3,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, GroupResult, LedgerRow, money } from "./api";
-import { explainConfidence, explainLadder, explainRoute, explainVerdict } from "./explain";
+import {
+  diffChars,
+  explainConfidence,
+  explainLadder,
+  explainRoute,
+  explainVerdict,
+} from "./explain";
 import { PdfViewer } from "./PdfViewer";
 
 const FIELDS = ["amount", "invoice_no", "date", "vendor"] as const;
@@ -194,6 +200,29 @@ export function GroupDetail({
               {verdict.confidence.toFixed(2)})
             </dt>
             <dd>{explainVerdict(activeField, verdict)}</dd>
+            {activeField === "invoice_no" &&
+              verdict.verdict !== "match" &&
+              (() => {
+                const printed = printedValue(group, "invoice_no");
+                if (!printed) return null;
+                const diff = diffChars(group.invoice_no_raw, printed);
+                return (
+                  <dd className="char-diff">
+                    Excel:{" "}
+                    {diff.a.map((c, i) => (
+                      <span key={i} className={c.kind}>
+                        {c.ch}
+                      </span>
+                    ))}
+                    {"  →  PDF: "}
+                    {diff.b.map((c, i) => (
+                      <span key={i} className={c.kind}>
+                        {c.ch}
+                      </span>
+                    ))}
+                  </dd>
+                );
+              })()}
             {verdict.bbox ? (
               <dd className="hint">The orange box in the PDF marks exactly where.</dd>
             ) : (
@@ -224,11 +253,20 @@ export function GroupDetail({
           <PdfViewer
             batch={batch}
             member={group.pdf}
-            highlight={
-              verdict.bbox && verdict.page
-                ? { page: verdict.page, bbox: verdict.bbox }
-                : null
-            }
+            highlights={[
+              ...(verdict.bbox && verdict.page
+                ? [{ page: verdict.page, bbox: verdict.bbox, kind: "pdf" as const }]
+                : []),
+              ...(verdict.excel_bbox && verdict.excel_page
+                ? [
+                    {
+                      page: verdict.excel_page,
+                      bbox: verdict.excel_bbox,
+                      kind: "excel" as const,
+                    },
+                  ]
+                : []),
+            ]}
           />
         </div>
       </div>

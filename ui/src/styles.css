@@ -80,4 +80,20 @@ td.warnings div { font-size: 12px; color: #8a6d3b; max-width: 420px; overflow: h
 .pdf-toolbar .thumbs button.active { background: #1f6feb; color: #fff; }
 .pdf-canvas-wrap { position: relative; overflow: auto; max-height: calc(100vh - 130px); border: 1px solid #dde1e6; border-radius: 8px; background: #fff; }
 .pdf-canvas-wrap canvas { display: block; }
-.highlight { position: absolute; border: 2.5px solid #ff5b1f; background: rgba(255, 168, 32, 0.25); border-radius: 3px; pointer-events: none; box-shadow: 0 0 0 3000px rgba(20, 20, 40, 0.06); }
+.highlight { position: absolute; border-radius: 3px; pointer-events: none; }
+.highlight.pdf { border: 2.5px solid #ff5b1f; background: rgba(255, 168, 32, 0.22); box-shadow: 0 0 0 3000px rgba(20, 20, 40, 0.06); }
+.highlight.excel { border: 2.5px dashed #1f6feb; background: rgba(31, 111, 235, 0.16); }
+
+/* Selectable transparent text layer (works on scans via OCR tokens). */
+.text-layer { position: absolute; inset: 0 auto auto 0; overflow: hidden; }
+.text-layer span { position: absolute; color: transparent; white-space: pre; cursor: text; line-height: 1; font-family: sans-serif; }
+.text-layer span::selection { background: rgba(31, 111, 235, 0.35); color: transparent; }
+
+.legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #57606a; }
+.legend-box { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-left: 8px; }
+.legend-box.pdf { border: 2px solid #ff5b1f; background: rgba(255, 168, 32, 0.22); }
+.legend-box.excel { border: 2px dashed #1f6feb; background: rgba(31, 111, 235, 0.16); }
+
+.char-diff { font-family: ui-monospace, monospace; font-size: 14px; }
+.char-diff .same { color: #1a1d21; }
+.char-diff .changed { background: #ffebe9; color: #a40e26; font-weight: 700; border-radius: 2px; }

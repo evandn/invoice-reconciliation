@@ -39,6 +39,40 @@ export function explainConfidence(v: FieldVerdict): string {
   return "low confidence";
 }
 
+export type DiffChar = { ch: string; kind: "same" | "changed" };
+
+/** Character-level LCS diff so keyed-id discrepancies show *which* digits
+ * differ (Smith Fire: 1011099 vs printed 10011099 — one inserted zero). */
+export function diffChars(a: string, b: string): { a: DiffChar[]; b: DiffChar[] } {
+  const m = a.length;
+  const n = b.length;
+  const lcs: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--)
+    for (let j = n - 1; j >= 0; j--)
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const outA: DiffChar[] = [];
+  const outB: DiffChar[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      outA.push({ ch: a[i], kind: "same" });
+      outB.push({ ch: b[j], kind: "same" });
+      i++;
+      j++;
+    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
+      outA.push({ ch: a[i], kind: "changed" });
+      i++;
+    } else {
+      outB.push({ ch: b[j], kind: "changed" });
+      j++;
+    }
+  }
+  while (i < m) outA.push({ ch: a[i++], kind: "changed" });
+  while (j < n) outB.push({ ch: b[j++], kind: "changed" });
+  return { a: outA, b: outB };
+}
+
 export function explainVerdict(field: string, v: FieldVerdict): string {
   if (v.verdict === "match") {
     if (field === "invoice_no") return `Found in the PDF — ${explainInvoiceTier(v.detail)}.`;

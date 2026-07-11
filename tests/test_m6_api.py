@@ -75,6 +75,17 @@ def test_pdf_bytes_served(api: TestClient) -> None:
     assert response.content[:5] == b"%PDF-"
 
 
+def test_tokens_endpoint_powers_text_layer(api: TestClient) -> None:
+    groups = api.get(f"/api/groups/{BATCH}").json()
+    memo = next(g for g in groups if g["group_id"].endswith("/109678"))
+    tokens = api.get(
+        "/api/tokens", params={"batch": BATCH, "member": memo["pdf"]}
+    ).json()
+    assert tokens, "digital PDF yields native tokens"
+    assert all(0 <= v <= 1000 for t in tokens for v in t["bbox"])
+    assert any("109678" in t["text"] for t in tokens)
+
+
 def test_render_png_served(api: TestClient) -> None:
     groups = api.get(f"/api/groups/{BATCH}").json()
     memo = next(g for g in groups if g["group_id"].endswith("/109678"))

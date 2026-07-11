@@ -11,6 +11,12 @@ uv run invoice-recon serve invoices/ --out outputs      # http://127.0.0.1:8177
 Keyboard: queue `j`/`k` move, `Enter` open · detail `1–4` pick field,
 `x` keep Excel, `p` use PDF, `e` edit, `Esc` back.
 
+Viewer features: all text is selectable/copyable (double-click a word) — on
+scans too, via the OCR tokens. Orange box = the PDF's own value for the
+selected field; blue dashed box = where the *Excel* value appears in the PDF
+(e.g. a mismatched ledger date that is really the printed Due Date). Keyed-id
+discrepancies show a character-level diff with the differing digits marked.
+
 | # | Fixture (§3.4) | Where to look | Expect |
 |---|---|---|---|
 | 1 | Supplemental `(2).xlsx` workbooks | 04102026 → AGR/SLF/SWF pre-flight | 2 workbooks in checksum column, all ✓; supplement rows appear in group detail with their own workbook tag |

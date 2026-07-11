@@ -16,6 +16,14 @@ export interface FieldVerdict {
   detail: string;
   page: number | null;
   bbox: [number, number, number, number] | null;
+  excel_page?: number | null;
+  excel_bbox?: [number, number, number, number] | null;
+}
+
+export interface PdfToken {
+  text: string;
+  page: number;
+  bbox: [number, number, number, number];
 }
 
 export interface GroupResult {
@@ -123,6 +131,10 @@ export const api = {
     ),
   pdfUrl: (batch: string, member: string) =>
     `/api/pdf?batch=${encodeURIComponent(batch)}&member=${encodeURIComponent(member)}`,
+  tokens: (batch: string, member: string) =>
+    get<PdfToken[]>(
+      `/api/tokens?batch=${encodeURIComponent(batch)}&member=${encodeURIComponent(member)}`,
+    ),
 };
 
 export function money(value: string): string {
