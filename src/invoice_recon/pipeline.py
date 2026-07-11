@@ -189,10 +189,9 @@ def _vendor_ocr_fn(
     ocr_cache: OcrCache,
     reader: OcrReader,
 ) -> Any:
-    def run() -> list[tuple[str, float]]:
+    def run() -> tuple[Token, ...]:
         png = render_cache.page_png(pdf_bytes, sha, page=1)
-        tokens = ocr_cache.read_page(reader, png, sha=sha, page=1, region=(0, 0, 1000, 300))
-        return [(t.text, t.conf or 0.0) for t in tokens]
+        return ocr_cache.read_page(reader, png, sha=sha, page=1, region=(0, 0, 1000, 300))
 
     return run
 

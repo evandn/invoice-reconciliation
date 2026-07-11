@@ -14,6 +14,8 @@ from dataclasses import dataclass
 import jellyfish
 from rapidfuzz import fuzz
 
+from .tokens import Bbox
+
 _LEGAL_RE = re.compile(
     r"\b(?:inc|llc|ltd|corp|corporation|co|company|incorporated|lp|llp|pllc)\b\.?",
     re.IGNORECASE,
@@ -39,15 +41,27 @@ def alias_variants(vendor_string: str) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
+class SourceLine:
+    """One searchable line with its location, so a vendor match can be
+    highlighted in the PDF (wordmark logos included)."""
+
+    text: str
+    page: int | None = None
+    bbox: Bbox | None = None
+
+
+@dataclass(frozen=True)
 class VendorMatch:
     score: float  # 0–100 fuzzy score of the best alias ↔ line pairing
     line_text: str
+    page: int | None = None
+    bbox: Bbox | None = None
 
 
-def match_vendor(aliases: frozenset[str], line_texts: list[str]) -> VendorMatch | None:
+def match_vendor(aliases: frozenset[str], lines: list[SourceLine]) -> VendorMatch | None:
     best: VendorMatch | None = None
-    for raw_line in line_texts:
-        line = _clean(raw_line)
+    for source in lines:
+        line = _clean(source.text)
         if len(line) < 3:
             continue
         for alias in aliases:
@@ -60,5 +74,7 @@ def match_vendor(aliases: frozenset[str], line_texts: list[str]) -> VendorMatch 
                 if jw >= 0.92:
                     score = 100 * jw
             if score >= MATCH_THRESHOLD and (best is None or score > best.score):
-                best = VendorMatch(score=score, line_text=raw_line)
+                best = VendorMatch(
+                    score=score, line_text=source.text, page=source.page, bbox=source.bbox
+                )
     return best

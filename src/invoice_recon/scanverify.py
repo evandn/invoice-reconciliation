@@ -201,9 +201,15 @@ def verify_scanned_group(
                 date.page,
                 date.bbox,
             )
-    vendor_match = match_vendor(aliases, [line.text for line in cands.lines])
+    from .vendor import SourceLine
+
+    vendor_match = match_vendor(
+        aliases, [SourceLine(line.text, line.page, line.bbox) for line in cands.lines]
+    )
     vendor = (
-        FieldVerdict("match", vendor_match.score / 100, "ocr")
+        FieldVerdict(
+            "match", vendor_match.score / 100, "ocr", vendor_match.page, vendor_match.bbox
+        )
         if vendor_match is not None
         else FieldVerdict("unverified", 0.4, "vendor string not found — soft flag")
     )

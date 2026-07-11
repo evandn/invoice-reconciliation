@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, GroupResult, LedgerRow, money } from "./api";
+import { explainConfidence, explainLadder, explainRoute, explainVerdict } from "./explain";
 import { PdfViewer } from "./PdfViewer";
 
 const FIELDS = ["amount", "invoice_no", "date", "vendor"] as const;
@@ -10,7 +11,10 @@ type Field = (typeof FIELDS)[number];
 
 function printedValue(group: GroupResult, field: Field): string | null {
   // "printed 2026-03-09 vs ledger …" / "printed total 7140.00 != group sum …"
+  // / "PDF prints '10011099' under an invoice label"
   const detail = group.verdicts[field]?.detail ?? "";
+  const suggested = detail.match(/PDF prints '([^']+)'/);
+  if (suggested) return suggested[1];
   const m = detail.match(/printed (?:total )?([0-9.,-]+)/);
   return m ? m[1].replace(/,/g, "") : null;
 }
@@ -43,6 +47,10 @@ export function GroupDetail({
     async (action: "keep_excel" | "use_pdf" | "edit") => {
       let newValue: string | undefined;
       if (action === "use_pdf") {
+        if (group.verdicts[activeField].verdict === "match") {
+          setStatus("PDF already agrees with Excel here — use Keep Excel to approve.");
+          return;
+        }
         newValue = printedValue(group, activeField) ?? undefined;
         if (newValue === undefined) {
           setStatus("No printed value to take — use Edit instead.");
@@ -126,8 +134,6 @@ export function GroupDetail({
               <tr>
                 <th>Row</th>
                 <th>Amount</th>
-                <th>Expense account</th>
-                <th>Property</th>
                 <th>Date</th>
               </tr>
             </thead>
@@ -138,8 +144,6 @@ export function GroupDetail({
                     {r.workbook.replace(/\.xlsx$/i, "")} r{r.row_idx}
                   </td>
                   <td className="num">${money(r.amount)}</td>
-                  <td>{r.expense_account}</td>
-                  <td>{r.property}</td>
                   <td>{r.invoice_date}</td>
                 </tr>
               ))}
@@ -168,41 +172,50 @@ export function GroupDetail({
 
           <div className="decisions">
             <button onClick={() => void decide("keep_excel")}>Keep Excel (x)</button>
-            <button onClick={() => void decide("use_pdf")}>Use PDF (p)</button>
+            <button
+              onClick={() => void decide("use_pdf")}
+              disabled={verdict.verdict === "match"}
+              title={
+                verdict.verdict === "match"
+                  ? "PDF already agrees with Excel for this field"
+                  : "Take the value printed in the PDF"
+              }
+            >
+              Use PDF (p)
+            </button>
             <button onClick={() => void decide("edit")}>Edit (e)</button>
           </div>
           {status && <div className="status">{status}</div>}
 
-          <h3>Evidence</h3>
+          <h3>Why this verdict</h3>
           <dl className="evidence">
-            <dt>Field detail</dt>
+            <dt>
+              {activeField} — {verdict.verdict} ({explainConfidence(verdict)},{" "}
+              {verdict.confidence.toFixed(2)})
+            </dt>
+            <dd>{explainVerdict(activeField, verdict)}</dd>
+            {verdict.bbox ? (
+              <dd className="hint">The orange box in the PDF marks exactly where.</dd>
+            ) : (
+              <dd className="hint">No location in the PDF to point at for this field.</dd>
+            )}
+            <dt>Amount check</dt>
+            <dd>{explainLadder(group.amount_ladder_step)}</dd>
+            <dt>How the PDF was read</dt>
             <dd>
-              {verdict.detail || "—"} (conf {verdict.confidence.toFixed(2)})
-            </dd>
-            <dt>Invoice-# tier</dt>
-            <dd>{evidence.tiers?.invoice_no ?? "—"}</dd>
-            <dt>Amount ladder</dt>
-            <dd>{group.amount_ladder_step ?? "—"}</dd>
-            <dt>Route / readers</dt>
-            <dd>
-              {group.route}
+              {explainRoute(group.route)}
               {evidence.readers_agree &&
-                ` — agree: ${Object.entries(evidence.readers_agree)
-                  .map(([k, v]) => `${k}:${v ? "✓" : "✗"}`)
-                  .join(" ")}`}
+                Object.values(evidence.readers_agree).some((v) => !v) &&
+                " One engine could not confirm every value — flagged for review."}
             </dd>
-            <dt>Grounded</dt>
-            <dd>
-              {Object.entries(evidence.grounded ?? {})
-                .map(([k, v]) => `${k}:${v ? "✓" : "✗"}`)
-                .join(" ")}
-            </dd>
-            <dt>PDF file</dt>
+            <dt>Source file</dt>
             <dd className="pdf-name">{group.pdf.split("/").pop()}</dd>
             {evidence.junk_markers && (
               <>
-                <dt>Junk markers</dt>
-                <dd>mail-merge junk present — labels from it are ignored</dd>
+                <dt>Note</dt>
+                <dd>
+                  This PDF contains mail-merge junk text; labels from it are ignored.
+                </dd>
               </>
             )}
           </dl>

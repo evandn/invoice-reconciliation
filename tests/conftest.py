@@ -72,20 +72,19 @@ def corpus_results(
     lazy_reader: list[object] = []
 
     def make_vendor_ocr(pdf_bytes: bytes, sha: str):  # type: ignore[no-untyped-def]
-        def run() -> list[tuple[str, float]]:
+        def run():  # type: ignore[no-untyped-def]
             if not lazy_reader:
                 from invoice_recon.ocr import RapidOcrReader
 
                 lazy_reader.append(RapidOcrReader())
             png = cache.page_png(pdf_bytes, sha, page=1)
-            tokens = ocr_cache.read_page(
+            return ocr_cache.read_page(
                 lazy_reader[0],  # type: ignore[arg-type]
                 png,
                 sha=sha,
                 page=1,
                 region=(0, 0, 1000, 300),
             )
-            return [(t.text, t.conf or 0.0) for t in tokens]
 
         return run
 

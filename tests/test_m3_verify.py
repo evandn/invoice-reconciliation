@@ -180,6 +180,9 @@ def test_t22_rubicon_logo_vendor(corpus_results: dict[str, GroupResult]) -> None
     assert rub.verdicts["vendor"].verdict == "match"
     assert rub.verdicts["vendor"].detail == "ocr-logo"
     assert rub.verdicts["vendor"].confidence >= 0.99
+    # The wordmark itself is grounded, so the UI can highlight the logo.
+    assert rub.verdicts["vendor"].bbox is not None
+    assert rub.verdicts["vendor"].page == 1
 
 
 # T23 — vendor rename: div001 verifies under both ledger strings; Wendt/Hidden

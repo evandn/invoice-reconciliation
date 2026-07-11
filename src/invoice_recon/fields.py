@@ -35,6 +35,10 @@ class Line:
     def y_center(self) -> float:
         return sum((t.bbox[1] + t.bbox[3]) / 2 for t in self.tokens) / len(self.tokens)
 
+    @property
+    def bbox(self) -> Bbox:
+        return _span_bbox(self.tokens)
+
 
 @dataclass(frozen=True)
 class Candidate:

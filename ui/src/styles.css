@@ -71,6 +71,7 @@ td.warnings div { font-size: 12px; color: #8a6d3b; max-width: 420px; overflow: h
 .evidence { background: #fff; border: 1px solid #dde1e6; border-radius: 8px; padding: 10px 14px; font-size: 13px; }
 .evidence dt { font-weight: 600; margin-top: 6px; }
 .evidence dd { margin: 0; color: #424a53; }
+.evidence dd.hint { color: #8a6d3b; font-size: 12px; }
 .evidence .pdf-name { font-family: ui-monospace, monospace; font-size: 12px; }
 
 .pdf-viewer { position: sticky; top: 10px; }

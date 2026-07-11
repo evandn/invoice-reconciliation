@@ -119,6 +119,19 @@ def test_scan_amounts_overall(scan_results: dict[str, GroupResult]) -> None:
 # discrepancies; the group-level check is authority.
 
 
+def test_smith_fire_dropped_zero_surfaces_printed_id(
+    scan_results: dict[str, GroupResult],
+) -> None:
+    # §3.4 (added during the M6 walkthrough): AP keyed 1011099 but the scan
+    # prints `Invoice No. 10011099` (both engines agree). Never a match —
+    # but the printed id is surfaced, grounded, for the human to decide.
+    smith = scan_results["04012026/AFI/1011099"]
+    assert smith.verdicts["invoice_no"].verdict == "unverified"
+    assert "10011099" in smith.verdicts["invoice_no"].detail
+    assert smith.verdicts["invoice_no"].bbox is not None
+    assert smith.triage == "couldnt-verify"
+
+
 def test_t16_unprinted_portions_are_not_discrepancies(
     corpus_results: dict[str, GroupResult],
 ) -> None:

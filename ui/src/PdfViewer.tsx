@@ -24,6 +24,7 @@ export function PdfViewer({
   highlight: Highlight | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(1.2);
@@ -53,11 +54,16 @@ export function PdfViewer({
     let cancelled = false;
     doc.getPage(Math.min(page, doc.numPages)).then((p) => {
       if (cancelled || !canvasRef.current) return;
-      const viewport = p.getViewport({ scale: zoom });
+      // Render at devicePixelRatio so the canvas is crisp on HiDPI/Windows
+      // display scaling; CSS size stays at the logical zoom.
+      const dpr = window.devicePixelRatio || 1;
+      const viewport = p.getViewport({ scale: zoom * dpr });
       const canvas = canvasRef.current;
       canvas.width = viewport.width;
       canvas.height = viewport.height;
-      setSize({ w: viewport.width, h: viewport.height });
+      canvas.style.width = `${viewport.width / dpr}px`;
+      canvas.style.height = `${viewport.height / dpr}px`;
+      setSize({ w: viewport.width / dpr, h: viewport.height / dpr });
       void p.render({
         canvas,
         canvasContext: canvas.getContext("2d")!,
@@ -78,6 +84,21 @@ export function PdfViewer({
         height: Math.max(8, ((highlight.bbox[3] - highlight.bbox[1]) / 1000) * size.h),
       }
     : null;
+
+  // Bring the highlight into view whenever it lands off-screen (a totals-box
+  // highlight at the bottom of a tall page would otherwise be invisible).
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || !box) return;
+    const centerY = box.top + box.height / 2;
+    const centerX = box.left + box.width / 2;
+    wrap.scrollTo({
+      top: Math.max(0, centerY - wrap.clientHeight / 2),
+      left: Math.max(0, centerX - wrap.clientWidth / 2),
+      behavior: "smooth",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [box?.left, box?.top, page, size?.w, size?.h]);
 
   return (
     <div className="pdf-viewer">
@@ -108,7 +129,7 @@ export function PdfViewer({
           </span>
         )}
       </div>
-      <div className="pdf-canvas-wrap">
+      <div className="pdf-canvas-wrap" ref={wrapRef}>
         <canvas ref={canvasRef} />
         {box && <div className="highlight" style={box} />}
       </div>

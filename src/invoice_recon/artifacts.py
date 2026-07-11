@@ -12,6 +12,10 @@ from typing import Any
 from .fsatomic import atomic_write_text
 from .verify import GroupResult
 
+# Bump when verdict semantics change: stale artifacts then re-verify instead
+# of resuming (e.g. v2 added grounded vendor matches + suggested invoice ids).
+ARTIFACT_VERSION = 2
+
 
 class ArtifactStore:
     def __init__(self, root: Path) -> None:
@@ -22,13 +26,16 @@ class ArtifactStore:
 
     def save_result(self, batch: str, entity: str, sha: str, result: GroupResult) -> None:
         path = self._path("result", batch, entity, sha)
-        atomic_write_text(path, json.dumps(asdict(result), indent=1, default=_encode))
+        payload = asdict(result) | {"_artifact_version": ARTIFACT_VERSION}
+        atomic_write_text(path, json.dumps(payload, indent=1, default=_encode))
 
     def load_result_raw(self, batch: str, entity: str, sha: str) -> dict[str, Any] | None:
         path = self._path("result", batch, entity, sha)
         if not path.exists():
             return None
         data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("_artifact_version") != ARTIFACT_VERSION:
+            return None  # stale semantics — caller re-verifies
         return data
 
 

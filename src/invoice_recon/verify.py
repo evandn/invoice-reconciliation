@@ -18,8 +18,8 @@ from .invmatch import invoice_no_match
 from .pairing import InvoiceGroup
 from .parsing import DateReading
 from .routing import RouteKind
-from .tokens import Bbox
-from .vendor import match_vendor
+from .tokens import Bbox, Token
+from .vendor import SourceLine, match_vendor
 
 Verdict = Literal["match", "mismatch", "unverified"]
 Triage = Literal["verified", "verified-mismatch", "couldnt-verify"]
@@ -37,8 +37,8 @@ _TIER_CONFIDENCE = {
     "leading-zero": 0.85,
 }
 
-VendorOcrFn = Callable[[], list[tuple[str, float]]]
-"""Lazy OCR of the letterhead region → [(line text, confidence)]."""
+VendorOcrFn = Callable[[], "tuple[Token, ...]"]
+"""Lazy OCR of the letterhead region → tokens with text, confidence, bbox."""
 
 VERIFIED_BAND = 0.90  # §8: ≥0.90 verified · 0.60–0.90 light review · <0.60 no
 
@@ -245,9 +245,43 @@ def _verify_invoice_no(group: InvoiceGroup, cands: FieldCandidates) -> FieldVerd
             if tier == "exact":
                 break
     if best is None:
+        # Excel-blind fallback: surface what the PDF *does* print under an
+        # invoice label, grounded, so the reviewer sees the disagreement
+        # (Smith Fire prints 10011099 where AP keyed 1011099 — §3.4).
+        suggested = _assign_invoice_no(cands)
+        if suggested is not None:
+            return FieldVerdict(
+                "unverified",
+                0.4,
+                f"ledger id not found; PDF prints {suggested.text!r} under an invoice label",
+                suggested.page,
+                suggested.bbox,
+            )
         return FieldVerdict("unverified", 0.3, "ledger id not found in PDF")
     _, tier, cand = best
     return FieldVerdict("match", _TIER_CONFIDENCE[tier], tier, cand.page, cand.bbox)
+
+
+def _assign_invoice_no(cands: FieldCandidates) -> Candidate | None:
+    """Best invoice-number candidate from document evidence alone: a
+    digit-heavy single token under a positive invoice label."""
+    scored: list[tuple[int, Candidate]] = []
+    for cand in cands.ids:
+        if " " in cand.text or len(cand.text) < 4:
+            continue
+        digits = sum(c.isdigit() for c in cand.text)
+        if digits < 4:
+            continue
+        if gazetteer.BANK_ANTI.search(cand.context):
+            continue
+        if not gazetteer.INVOICE_POSITIVE.search(cand.context):
+            continue
+        if gazetteer.INVOICE_ANTI.search(cand.context):
+            continue
+        scored.append((digits, cand))
+    if not scored:
+        return None
+    return max(scored, key=lambda pair: pair[0])[1]
 
 
 def _date_context_ok(context: str) -> bool:
@@ -382,18 +416,24 @@ def _verify_vendor(
 ) -> FieldVerdict:
     # Native search spans every page — vendor names print in footers and
     # remit-to blocks as often as letterheads (soft corroboration, §A.7).
-    native = match_vendor(aliases, [line.text for line in cands.lines])
+    native = match_vendor(
+        aliases,
+        [SourceLine(line.text, line.page, line.bbox) for line in cands.lines],
+    )
     if native is not None:
-        return FieldVerdict("match", native.score / 100, "native")
+        return FieldVerdict("match", native.score / 100, "native", native.page, native.bbox)
     # OCR only fills gaps where the text layer is silent (§8 one-source-only).
     if vendor_ocr is not None and _logo_band_is_graphical(cands):
-        ocr_lines = vendor_ocr()
-        ocr_match = match_vendor(aliases, [text for text, _ in ocr_lines])
+        tokens = vendor_ocr()
+        ocr_match = match_vendor(
+            aliases, [SourceLine(t.text, t.page, t.bbox) for t in tokens]
+        )
         if ocr_match is not None:
             conf = max(
-                (c for text, c in ocr_lines if text == ocr_match.line_text), default=0.0
+                (t.conf or 0.0 for t in tokens if t.text == ocr_match.line_text),
+                default=0.0,
             )
-            return FieldVerdict("match", conf, "ocr-logo")
+            return FieldVerdict("match", conf, "ocr-logo", ocr_match.page, ocr_match.bbox)
     return FieldVerdict("unverified", 0.4, "vendor string not found — soft flag")
 
 

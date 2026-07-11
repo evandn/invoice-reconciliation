@@ -153,6 +153,7 @@ Exactly-one-xlsx-per-folder · workbook-name = folder-name (a batch holds `04262
 | Wordmark-logo-only vendor | Rubicon PDFs (e.g. `04142026` `201669RubiconINV-RU19379.pdf`) | OCR-from-logo |
 | Ledger vendor rename mid-corpus | `div001` (`Divisions Inc. dba` → `Divisions Maintenance Group`), `wes008` | code = identity, strings drift |
 | **Extra-digit print** — ledger `1032269`, PDF prints `10322699` under `Invoice #` (*added during M3: §3.5's substring-based "found" count silently absorbed this; token-equality correctly refuses — extension/truncation is never a tier*) | `04102026` SWF McKinstry | surface for human, never match |
+| **Dropped-zero keying on a scan** — ledger/filename `1011099`, scan prints `Invoice No. 10011099` (both OCR engines agree; glyphs verified by zoomed crop; *added during M6 walkthrough*) | `04012026` AFI Smith Fire | surface with the printed id + location, never match |
 | Letter-spaced text layer (one token per character: `2 3 1 4 5`) | `05122026` AFI `afinvcurSilverstateLocksmith23145.pdf` | single-char-run coalescing |
 | Legit 9-digit invoice id passing the ABA routing checksum | `06162026` SWF Blue Air `500006122` | routing decoys need bank *context*, not shape alone |
 
