@@ -1,0 +1,35 @@
+[project]
+name = "invoice-recon"
+version = "0.1.0"
+description = "Verifies accounts-payable Excel ledgers against source invoice PDFs and produces a corrected Excel as the source of truth"
+requires-python = ">=3.14"
+dependencies = [
+    "openpyxl>=3.1",
+    "pymupdf>=1.26",
+]
+
+[project.scripts]
+invoice-recon = "invoice_recon.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/invoice_recon"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "mypy>=1.14",
+    "types-openpyxl",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
