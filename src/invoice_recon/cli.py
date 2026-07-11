@@ -1,11 +1,15 @@
-"""Command-line interface. M0 ships `invoice-recon stats`."""
+"""Command-line interface: `invoice-recon stats` and `invoice-recon preflight`."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
+from .dupstore import DuplicateStore
+from .preflight import chronological, preflight_zip, record_duplicates, summarize
+from .pairing import report_to_dict
 from .stats import compute_stats, format_stats
 
 
@@ -34,14 +38,51 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="batch zips and/or directories containing them",
     )
+    preflight = sub.add_parser(
+        "preflight",
+        help="blocking pre-flight report per batch (spec §4 Stage 0.6): pairing, "
+        "orphans, checksums, cross-batch duplicates",
+    )
+    preflight.add_argument("paths", nargs="+", type=Path)
+    preflight.add_argument(
+        "--json", action="store_true", help="emit the PairingReport JSON contract"
+    )
+    preflight.add_argument(
+        "--state",
+        type=Path,
+        default=None,
+        help="path to the persistent cross-batch duplicate store (JSON)",
+    )
     args = parser.parse_args(argv)
 
     zips = _zip_paths(args.paths)
     if not zips:
         print("no batch zips found", file=sys.stderr)
         return 2
-    print(format_stats(compute_stats(zips)))
-    return 0
+
+    if args.command == "stats":
+        print(format_stats(compute_stats(zips)))
+        return 0
+    return _run_preflight(zips, emit_json=args.json, state=args.state)
+
+
+def _run_preflight(zips: list[Path], *, emit_json: bool, state: Path | None) -> int:
+    reports = chronological([r for z in zips for r in preflight_zip(z)])
+    store = DuplicateStore(state)
+    blocked = False
+    payload = []
+    for report in reports:
+        duplicate_flags = record_duplicates(report, store)
+        blocked = blocked or report.blocking or bool(duplicate_flags)
+        if emit_json:
+            payload.append(report_to_dict(report) | {"duplicate_flags": duplicate_flags})
+        else:
+            print(summarize(report, duplicate_flags))
+    if emit_json:
+        print(json.dumps(payload, indent=1))
+    if state is not None:
+        store.save()
+    return 1 if blocked else 0
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from invoice_recon.ledger import FolderLedger, load_folder_ledger
+from invoice_recon.pairing import PairingReport, pair_folder
 from invoice_recon.zipwalk import Batch, scan_batch
 
 CORPUS_DIR = Path(__file__).resolve().parent.parent / "invoices"
@@ -34,3 +35,8 @@ def corpus_ledgers(corpus_batches: list[Batch]) -> dict[str, FolderLedger]:
         for folder in batch.folders:
             ledgers[f"{batch.batch_date}/{folder.folder}"] = load_folder_ledger(folder)
     return ledgers
+
+
+@pytest.fixture(scope="session")
+def corpus_reports(corpus_ledgers: dict[str, FolderLedger]) -> list[PairingReport]:
+    return [pair_folder(led) for led in corpus_ledgers.values()]

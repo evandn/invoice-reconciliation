@@ -145,7 +145,7 @@ Exactly-one-xlsx-per-folder · workbook-name = folder-name (a batch holds `04262
 | Ids with internal spaces | `slfcalawStateofCalE 2295181 SA.pdf`, `slfcapadHiddenEye3QTR 26 030.pdf`, `slfcamodVortex47 - 2250408.pdf` | suffix match on raw strings |
 | Subset-billed multi-property invoices (group Σ ≠ printed total by design) | HGR: `04172026` `agraztucHGR109680.pdf` (7 rows of 12 lines; 4,165 of 7,140), `05082026`/`06092026` SLF `109701`/`109737` (41 rows) — 8 PDFs total | amount ladder step 2 |
 | 12-duplicate-row group (same invoice/EA/property) | `07072026` AFI `100402284890` | physical-row-index identity |
-| 42-property, 41-row group | `05082026` SLF `109701` | property-heterogeneous groups |
+| 41-property, 41-row group | `05082026` SLF `109701` — *corrected during M1: the corpus's largest is the 42-property, 42-row `04172026` SLF `109685`; v4 conflated the two* | property-heterogeneous groups |
 | 20-page PDF | `06092026` `slfcacooActiveAir6791.pdf` | multi-page navigation |
 | Real date mismatches | `04212026` SLF Vortex `47 - 2250408` (printed 4/13 vs ledger 4/20); `06022026` SLF Tiger Plumbing `196` (printed `5/26/2028` vs ledger 2026-05-28) | genuine discrepancies must surface |
 | Identical-amount distinct invoices | Blue Air `500006207`/`500006208` (both 1,330.00); HGR's repeating 595.00 fees | amount is never identity |
