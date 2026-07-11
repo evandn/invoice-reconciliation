@@ -53,6 +53,16 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="path to the persistent cross-batch duplicate store (JSON)",
     )
+    run = sub.add_parser(
+        "run",
+        help="headless end-to-end verification (Stage 8): reports, artifacts, "
+        "resumable, zero egress",
+    )
+    run.add_argument("paths", nargs="+", type=Path)
+    run.add_argument("--out", type=Path, required=True, help="outputs directory")
+    run.add_argument(
+        "--cache", type=Path, default=None, help="render/OCR cache (default: <out>/cache)"
+    )
     args = parser.parse_args(argv)
 
     zips = _zip_paths(args.paths)
@@ -63,6 +73,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "stats":
         print(format_stats(compute_stats(zips)))
         return 0
+    if args.command == "run":
+        from .pipeline import run_headless
+
+        summary = run_headless(zips, out_dir=args.out, cache_dir=args.cache)
+        print(
+            f"{summary.batches} batches, {summary.groups} groups: "
+            f"{summary.verified} verified, {summary.verified_mismatch} mismatches, "
+            f"{summary.couldnt_verify} for review "
+            f"({summary.resumed} resumed, {summary.blocked_folders} blocked folders)"
+        )
+        for gid in summary.mismatched_groups:
+            print(f"  MISMATCH: {gid}")
+        return 1 if summary.blocked_folders or summary.duplicate_flags else 0
     return _run_preflight(zips, emit_json=args.json, state=args.state)
 
 

@@ -73,6 +73,25 @@ def _positive_amount_label(context: str) -> bool:
     )
 
 
+def _amount_label_text(cands: FieldCandidates, cand: Candidate) -> str:
+    """Totals-chain labels sit far left of right-aligned values ('Amount Due
+    ......... $2,692.36'), so amounts consider the whole line left of the
+    value, plus the adjacent-label zone."""
+    from .gazetteer import normalize_context
+
+    for line in cands.lines:
+        if line.page == cand.page and line.index == cand.line_index:
+            left_of_value = " ".join(
+                t.text for t in line.tokens if t.bbox[2] <= cand.bbox[0]
+            )
+            return f"{cand.context} {normalize_context(left_of_value)}"
+    return cand.context
+
+
+def _is_target_amount(cands: FieldCandidates, c: AmountCandidate) -> bool:
+    return _positive_amount_label(_amount_label_text(cands, c.candidate))
+
+
 def _verify_amount(
     group: InvoiceGroup, cands: FieldCandidates
 ) -> tuple[FieldVerdict, int | None]:
@@ -86,8 +105,8 @@ def _verify_amount(
         if c.value == expected or (expected < 0 and c.value == -expected)
     ]
     if hits:
-        best = max(hits, key=lambda c: (_positive_amount_label(c.candidate.context), c.candidate.bbox[1]))
-        confidence = 0.98 if _positive_amount_label(best.candidate.context) else 0.95
+        best = max(hits, key=lambda c: (_is_target_amount(cands, c), c.candidate.bbox[1]))
+        confidence = 0.98 if _is_target_amount(cands, best) else 0.95
         detail = "group-total"
         if expected < 0:
             detail = "group-total (credit memo)"
@@ -125,7 +144,7 @@ def _verify_amount(
 def _assigned_total(cands: FieldCandidates) -> AmountCandidate | None:
     """Excel-blind amount-due assignment: labeled candidates only, lowest on
     the page wins (totals chain sits bottom-right, §A.7)."""
-    labeled = [c for c in cands.amounts if _positive_amount_label(c.candidate.context)]
+    labeled = [c for c in cands.amounts if _is_target_amount(cands, c)]
     if not labeled:
         return None
     return max(labeled, key=lambda c: (c.candidate.page, c.candidate.bbox[3]))
@@ -144,7 +163,9 @@ def _subset_reconcile(
     from rapidfuzz import fuzz
 
     line_items = [
-        c for c in cands.amounts if not _positive_amount_label(c.candidate.context)
+        c
+        for c in cands.amounts
+        if not gazetteer.AMOUNT_POSITIVE.search(_amount_label_text(cands, c.candidate))
         and not gazetteer.AMOUNT_ANTI.search(c.candidate.context)
     ]
     def key_of(c: AmountCandidate) -> tuple[int, int]:
