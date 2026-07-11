@@ -12,6 +12,18 @@ sets via `dayfirst` flips) + **dateparser** as the companion for messy formats.
 Must cover the nine §A.1 format families; ambiguous `06/07`-style dates yield a
 *set* of plausible readings, never auto-resolved toward Excel.
 
+## Implementation note (added after M0–M5 code review)
+
+The nine §A.1 format families are parsed by hand-rolled regex families in
+`parsing.py` rather than through dateutil/dateparser directly: the spec's
+*reading-set* semantics (ambiguous strings must yield multiple readings,
+yearless pairs must never produce a verdict) need explicit control that
+`dateutil.parser` alone doesn't give, and every family is pinned by unit
+tests. Babel/dateutil/dateparser stay as declared dependencies **reserved for
+the messy-format fallback tier** — wiring them behind the family parsers is
+ticketed (`.scratch/review-m0-m5/issues/02`) so novel formats in future
+corpora degrade gracefully instead of parsing to nothing.
+
 ## Alternatives considered
 
 price-parser / py-moneyed (money); ciso8601, arrow/pendulum, datefinder

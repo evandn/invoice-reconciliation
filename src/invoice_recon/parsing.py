@@ -71,9 +71,10 @@ def parse_amount(text: str) -> Decimal | None:
 class DateReading:
     value: date
     month_only: bool = False
+    yearless: bool = False  # placeholder year — may corroborate, never verdict
 
 
-def _mk(year: int, month: int, day: int) -> date | None:
+def _valid_date(year: int, month: int, day: int) -> date | None:
     try:
         return date(year, month, day)
     except ValueError:
@@ -103,35 +104,35 @@ def date_readings(text: str) -> tuple[DateReading, ...]:
                 return ()
             # Yearless pair: assume the ledger's year domain is irrelevant here —
             # both orderings are viable readings of e.g. "06/07".
-            today_year = 2000  # placeholder year; value identity is (month, day)
+            placeholder_year = 2000  # value identity is (month, day) only
             readings = []
             for month, day in ((int(a), int(b)), (int(b), int(a))):
-                d = _mk(today_year, month, day)
+                d = _valid_date(placeholder_year, month, day)
                 if d is not None:
-                    reading = DateReading(d)
+                    reading = DateReading(d, yearless=True)
                     if reading not in readings:
                         readings.append(reading)
             return tuple(readings)
         if len(m.group(1)) == 4:  # YYYY-MM-DD
-            d = _mk(int(a), int(b), int(m.group(4)))
+            d = _valid_date(int(a), int(b), int(m.group(4)))
             return (DateReading(d),) if d else ()
         year = _expand_year(year_raw)
-        mdy = _mk(year, int(a), int(b))
+        mdy = _valid_date(year, int(a), int(b))
         if mdy is not None:
             return (DateReading(mdy),)
-        dmy = _mk(year, int(b), int(a))
+        dmy = _valid_date(year, int(b), int(a))
         return (DateReading(dmy),) if dmy else ()
 
     if m := _MONTH_D_Y_RE.fullmatch(s):
-        d = _mk(int(m.group(3)), _MONTHS[m.group(1).lower()], int(m.group(2)))
+        d = _valid_date(int(m.group(3)), _MONTHS[m.group(1).lower()], int(m.group(2)))
         return (DateReading(d),) if d else ()
 
     if m := _D_MON_Y_RE.fullmatch(s):
-        d = _mk(int(m.group(3)), _MONTHS[m.group(2).lower()], int(m.group(1)))
+        d = _valid_date(int(m.group(3)), _MONTHS[m.group(2).lower()], int(m.group(1)))
         return (DateReading(d),) if d else ()
 
     if m := _MONTH_Y_RE.fullmatch(s):
-        d = _mk(int(m.group(2)), _MONTHS[m.group(1).lower()], 1)
+        d = _valid_date(int(m.group(2)), _MONTHS[m.group(1).lower()], 1)
         return (DateReading(d, month_only=True),) if d else ()
 
     return ()

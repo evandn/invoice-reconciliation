@@ -40,6 +40,18 @@ _TIER_CONFIDENCE = {
 VendorOcrFn = Callable[[], list[tuple[str, float]]]
 """Lazy OCR of the letterhead region → [(line text, confidence)]."""
 
+VERIFIED_BAND = 0.90  # §8: ≥0.90 verified · 0.60–0.90 light review · <0.60 no
+
+
+def triage_of(core: tuple[FieldVerdict, ...]) -> Triage:
+    """Stage 6 triage over the core fields (amount, invoice #, date). Err
+    toward couldn't-verify — always (§5.4)."""
+    if any(v.verdict == "mismatch" and v.confidence >= VERIFIED_BAND for v in core):
+        return "verified-mismatch"
+    if all(v.verdict == "match" for v in core) and min(v.confidence for v in core) >= VERIFIED_BAND:
+        return "verified"
+    return "couldnt-verify"
+
 
 @dataclass(frozen=True)
 class FieldVerdict:
@@ -79,13 +91,11 @@ def _amount_label_text(cands: FieldCandidates, cand: Candidate) -> str:
     value, plus the adjacent-label zone."""
     from .gazetteer import normalize_context
 
-    for line in cands.lines:
-        if line.page == cand.page and line.index == cand.line_index:
-            left_of_value = " ".join(
-                t.text for t in line.tokens if t.bbox[2] <= cand.bbox[0]
-            )
-            return f"{cand.context} {normalize_context(left_of_value)}"
-    return cand.context
+    line = cands.line_at(cand.page, cand.line_index)
+    if line is None:
+        return cand.context
+    left_of_value = " ".join(t.text for t in line.tokens if t.bbox[2] <= cand.bbox[0])
+    return f"{cand.context} {normalize_context(left_of_value)}"
 
 
 def _is_target_amount(cands: FieldCandidates, c: AmountCandidate) -> bool:
@@ -97,13 +107,13 @@ def _verify_amount(
 ) -> tuple[FieldVerdict, int | None]:
     expected = group.expected_total
 
-    # Step 1 — group Σ printed verbatim (sign-aware; credit memos may print the
-    # magnitude with credit markup, so a negative Σ also matches its absolute).
-    hits = [
-        c
-        for c in cands.amounts
-        if c.value == expected or (expected < 0 and c.value == -expected)
-    ]
+    # Step 1 — group Σ printed verbatim, sign-aware. A negative Σ may match a
+    # bare positive print only when the page carries credit markup — a
+    # sign-blind match against an ordinary positive amount would be a false
+    # match (§4 Stage 5: negative Σ ↔ parenthesized/negative print).
+    hits = [c for c in cands.amounts if c.value == expected]
+    if not hits and expected < 0 and _page_has_credit_markup(cands):
+        hits = [c for c in cands.amounts if c.value == -expected]
     if hits:
         best = max(hits, key=lambda c: (_is_target_amount(cands, c), c.candidate.bbox[1]))
         confidence = 0.98 if _is_target_amount(cands, best) else 0.95
@@ -141,6 +151,11 @@ def _verify_amount(
     return FieldVerdict("unverified", 0.3, "no grounded total found"), 3
 
 
+def _page_has_credit_markup(cands: FieldCandidates) -> bool:
+    joined = " ".join(line.text for line in cands.lines).lower()
+    return "credit" in joined or "memo" in joined
+
+
 def _assigned_total(cands: FieldCandidates) -> AmountCandidate | None:
     """Excel-blind amount-due assignment: labeled candidates only, lowest on
     the page wins (totals chain sits bottom-right, §A.7)."""
@@ -151,10 +166,8 @@ def _assigned_total(cands: FieldCandidates) -> AmountCandidate | None:
 
 
 def _line_text(cands: FieldCandidates, page: int, line_index: int) -> str:
-    for line in cands.lines:
-        if line.page == page and line.index == line_index:
-            return line.text
-    return ""
+    line = cands.line_at(page, line_index)
+    return line.text if line is not None else ""
 
 
 def _subset_reconcile(
@@ -263,10 +276,15 @@ def _verify_date(
         not in _line_text(cands, d.candidate.page, d.candidate.line_index).lower()
     ]
 
-    # Grounded full-date match (singleton reading only — ambiguity never
-    # resolves toward Excel, §4 Stage 5).
+    # Grounded full-date match (singleton, year-carrying reading only —
+    # ambiguity never resolves toward Excel, §4 Stage 5; yearless readings
+    # carry a placeholder year and can never equal a real ledger date).
     for cand in usable:
-        if len(cand.readings) == 1 and not cand.readings[0].month_only:
+        if (
+            len(cand.readings) == 1
+            and not cand.readings[0].month_only
+            and not cand.readings[0].yearless
+        ):
             if cand.readings[0].value == excel:
                 labeled = bool(gazetteer.DATE_POSITIVE.search(cand.candidate.context))
                 return FieldVerdict(
@@ -299,9 +317,10 @@ def _verify_date(
             assigned.candidate.bbox,
         )
     reading: DateReading = assigned.readings[0]
-    if reading.month_only:
+    if reading.month_only or reading.yearless:
         return FieldVerdict(
-            "unverified", 0.5, "month-only, different month",
+            "unverified", 0.5,
+            "month-only, different month" if reading.month_only else "yearless date",
             assigned.candidate.page, assigned.candidate.bbox,
         )
     return FieldVerdict(
@@ -395,13 +414,7 @@ def verify_group(
     vendor = _verify_vendor(group, aliases, cands, vendor_ocr)
 
     verdicts = {"amount": amount, "invoice_no": invoice_no, "date": date, "vendor": vendor}
-    core = (amount, invoice_no, date)
-    if any(v.verdict == "mismatch" and v.confidence >= 0.9 for v in core):
-        triage: Triage = "verified-mismatch"
-    elif all(v.verdict == "match" for v in core) and min(v.confidence for v in core) >= 0.9:
-        triage = "verified"
-    else:
-        triage = "couldnt-verify"  # err toward couldn't-verify — always (§5.4)
+    triage = triage_of((amount, invoice_no, date))
 
     return GroupResult(
         group_id=group_id,

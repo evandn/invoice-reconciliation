@@ -9,6 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .fsatomic import atomic_write_text
 from .verify import GroupResult
 
 
@@ -21,11 +22,7 @@ class ArtifactStore:
 
     def save_result(self, batch: str, entity: str, sha: str, result: GroupResult) -> None:
         path = self._path("result", batch, entity, sha)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = asdict(result)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=1, default=_encode), encoding="utf-8")
-        tmp.replace(path)
+        atomic_write_text(path, json.dumps(asdict(result), indent=1, default=_encode))
 
     def load_result_raw(self, batch: str, entity: str, sha: str) -> dict[str, Any] | None:
         path = self._path("result", batch, entity, sha)

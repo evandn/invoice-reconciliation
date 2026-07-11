@@ -23,10 +23,10 @@ from .vendor import match_vendor
 from .verify import (
     FieldVerdict,
     GroupResult,
-    Triage,
     _verify_amount,
     _verify_date,
     _verify_invoice_no,
+    triage_of,
 )
 
 _SINGLE_SOURCE_CAP = 0.85  # §8: one-source-only ⇒ usable, lower support
@@ -209,13 +209,7 @@ def verify_scanned_group(
     )
 
     verdicts = {"amount": amount, "invoice_no": invoice_no, "date": date, "vendor": vendor}
-    core = (amount, invoice_no, date)
-    if any(v.verdict == "mismatch" and v.confidence >= 0.9 for v in core):
-        triage: Triage = "verified-mismatch"
-    elif all(v.verdict == "match" for v in core) and min(v.confidence for v in core) >= 0.9:
-        triage = "verified"
-    else:
-        triage = "couldnt-verify"
+    triage = triage_of((amount, invoice_no, date))
 
     return GroupResult(
         group_id=group_id,

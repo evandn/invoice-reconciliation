@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import jellyfish
 from rapidfuzz import fuzz
 
 _LEGAL_RE = re.compile(
@@ -50,7 +51,14 @@ def match_vendor(aliases: frozenset[str], line_texts: list[str]) -> VendorMatch 
         if len(line) < 3:
             continue
         for alias in aliases:
-            score = fuzz.token_set_ratio(alias, line)
+            score = float(fuzz.token_set_ratio(alias, line))
+            if score < MATCH_THRESHOLD:
+                # Phonetic hedge (ADR 0008, user-chosen): catches OCR-mangled
+                # spellings token fuzzy misses ("Kirkegard" ↔ "Kirkegaard").
+                # Strict cut — Jaro-Winkler is loose on prefix-similar names.
+                jw = jellyfish.jaro_winkler_similarity(alias, line)
+                if jw >= 0.92:
+                    score = 100 * jw
             if score >= MATCH_THRESHOLD and (best is None or score > best.score):
                 best = VendorMatch(score=score, line_text=raw_line)
     return best

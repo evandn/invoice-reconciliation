@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Protocol
 
+from .fsatomic import atomic_write_text
 from .tokens import Bbox, Token
 
 
@@ -45,9 +46,8 @@ class OcrCache:
                 for t in json.loads(path.read_text(encoding="utf-8"))
             )
         tokens = reader.read_page(png, page=page, region=region)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(
+        atomic_write_text(
+            path,
             json.dumps(
                 [
                     {
@@ -60,7 +60,5 @@ class OcrCache:
                     for t in tokens
                 ]
             ),
-            encoding="utf-8",
         )
-        tmp.replace(path)
         return tokens

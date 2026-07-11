@@ -144,6 +144,9 @@ class FieldCandidates:
 
     def __init__(self, extraction: Extraction) -> None:
         self.lines = build_lines(extraction)
+        self._line_index: dict[tuple[int, int], Line] = {
+            (line.page, line.index): line for line in self.lines
+        }
         self.amounts: list[AmountCandidate] = []
         self.dates: list[DateCandidate] = []
         self.ids: list[Candidate] = []
@@ -154,6 +157,9 @@ class FieldCandidates:
             for pos, line in enumerate(page_lines):
                 prev_line = page_lines[pos - 1] if pos > 0 else None
                 self._scan_line(line, prev_line)
+
+    def line_at(self, page: int, line_index: int) -> Line | None:
+        return self._line_index.get((page, line_index))
 
     def _scan_line(self, line: Line, prev_line: Line | None) -> None:
         self._scan_letter_spaced(line, prev_line)

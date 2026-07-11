@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pymupdf
 
+from .fsatomic import atomic_write_bytes
+
 
 class RenderCache:
     def __init__(self, root: Path, dpi: int = 200) -> None:
@@ -28,8 +30,5 @@ class RenderCache:
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:  # type: ignore[no-untyped-call]
             pixmap = doc[page - 1].get_pixmap(dpi=self.dpi)
             png: bytes = pixmap.tobytes("png")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(png)
-        tmp.replace(path)  # atomic: a crashed run never leaves a torn cache file
+        atomic_write_bytes(path, png)
         return png

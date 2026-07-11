@@ -87,3 +87,54 @@ def write_corrections(
         wb.save(out_path)  # title, I/O/P, formats, =SUM all survive
     finally:
         wb.close()
+    _recheck_checksum(xlsx_bytes, corrections, out_path)
+
+
+def _recheck_checksum(
+    xlsx_bytes: bytes, corrections: list[Correction], out_path: Path
+) -> None:
+    """§9: after Amount corrections, re-run the cent-level checksum against
+    the new expected Σ — the written rows must sum to the original Σ plus the
+    net of the applied corrections."""
+    from .ledger import parse_workbook
+
+    if not any(c.column == "Amount" for c in corrections):
+        return
+    amount_deltas = sum(
+        (
+            Decimal(str(c.new)) - Decimal(str(c.old))
+            for c in corrections
+            if c.column == "Amount"
+        ),
+        Decimal(0),
+    )
+    original = parse_workbook(xlsx_bytes, out_path.name)
+    written_sum = _sum_amount_column(out_path)
+    cent = Decimal("0.01")
+    expected = (original.checksum.expected + amount_deltas).quantize(cent)
+    if written_sum.quantize(cent) != expected:
+        raise ValueError(
+            f"post-write checksum failed: rows sum to {written_sum}, "
+            f"expected {expected} after corrections"
+        )
+
+
+def _sum_amount_column(path: Path) -> Decimal:
+    """Σ of the written file's numeric Amount cells (the Total row holds a
+    formula string, so it is naturally excluded; cached values don't exist
+    until Excel recalculates)."""
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=False)
+    try:
+        ws = wb[SHEET_NAME]
+        rows = list(ws.iter_rows(values_only=True))
+        amount_col = list(rows[HEADER_ROW - 1]).index("Amount")
+        return sum(
+            (
+                Decimal(str(values[amount_col]))
+                for values in rows[HEADER_ROW:]
+                if amount_col < len(values) and isinstance(values[amount_col], (int, float))
+            ),
+            Decimal(0),
+        )
+    finally:
+        wb.close()

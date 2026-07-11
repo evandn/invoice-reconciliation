@@ -46,7 +46,8 @@ def chronological(reports: list[PairingReport]) -> list[PairingReport]:
 def summarize(report: PairingReport, duplicate_flags: list[str]) -> str:
     paired = sum(1 for g in report.groups if g.pdf is not None)
     tiers = {t: sum(1 for g in report.groups if g.tier == t) for t in ("exact", "punct")}
-    status = "BLOCKED" if report.blocking or duplicate_flags else "ok"
+    # Duplicates flag for a human but are not a §4 Stage 0.6 blocking condition.
+    status = "BLOCKED" if report.blocking else ("flagged" if duplicate_flags else "ok")
     lines = [
         f"{report.batch} {report.entity}: {status} — {paired}/{len(report.groups)} "
         f"groups paired (exact {tiers['exact']}, punct {tiers['punct']}), "
