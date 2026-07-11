@@ -20,6 +20,8 @@ dependencies = [
     "jellyfish>=1.0",
     "paddlepaddle>=3.0",
     "paddleocr>=3.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]
@@ -37,6 +39,7 @@ dev = [
     "pytest>=8",
     "mypy>=1.14",
     "types-openpyxl",
+    "httpx>=0.27",
 ]
 
 [tool.uv]

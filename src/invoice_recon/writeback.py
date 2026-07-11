@@ -40,6 +40,9 @@ class Correction:
 def _values_equal(cell_value: Any, expected: Any) -> bool:
     if cell_value == expected:
         return True
+    # Ledger dates are typed datetimes in cells but `date` objects in rows.
+    if isinstance(cell_value, dt.datetime) and isinstance(expected, dt.date):
+        return cell_value.date() == expected
     try:  # numeric equality across float/Decimal/int representations
         return Decimal(str(cell_value)) == Decimal(str(expected))
     except (InvalidOperation, ValueError, TypeError):

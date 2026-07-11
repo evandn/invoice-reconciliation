@@ -63,6 +63,15 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument(
         "--cache", type=Path, default=None, help="render/OCR cache (default: <out>/cache)"
     )
+    serve = sub.add_parser(
+        "serve",
+        help="review UI (Stage 7): serves the queue, split view, decisions, "
+        "and write-back locally",
+    )
+    serve.add_argument("paths", nargs="+", type=Path)
+    serve.add_argument("--out", type=Path, required=True, help="outputs directory (from `run`)")
+    serve.add_argument("--cache", type=Path, default=None)
+    serve.add_argument("--port", type=int, default=8177)
     args = parser.parse_args(argv)
 
     zips = _zip_paths(args.paths)
@@ -86,6 +95,15 @@ def main(argv: list[str] | None = None) -> int:
         for gid in summary.mismatched_groups:
             print(f"  MISMATCH: {gid}")
         return 1 if summary.blocked_folders or summary.duplicate_flags else 0
+    if args.command == "serve":
+        import uvicorn
+
+        from .server import create_app
+
+        app = create_app(zip_paths=zips, out_dir=args.out, cache_dir=args.cache)
+        print(f"review UI: http://127.0.0.1:{args.port}/  (local only — zero egress)")
+        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+        return 0
     return _run_preflight(zips, emit_json=args.json, state=args.state)
 
 

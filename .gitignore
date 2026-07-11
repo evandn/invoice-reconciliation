@@ -4,8 +4,10 @@ __pycache__/
 .venv/
 .mypy_cache/
 .pytest_cache/
-dist/
+/dist/
 *.egg-info/
+ui/tsconfig.tsbuildinfo
+# ui/dist IS committed: `invoice-recon serve` works without a Node toolchain
 
 # Corpus: real invoices with live bank/routing numbers — never committed (spec §5.1)
 invoices/
