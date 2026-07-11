@@ -6,6 +6,11 @@ requires-python = ">=3.14"
 dependencies = [
     "openpyxl>=3.1",
     "pymupdf>=1.26",
+    "rapidocr>=2.0",
+    "onnxruntime>=1.20",
+    "pytesseract>=0.3.13",
+    "opencv-python-headless>=4.10",
+    "pillow>=10",
 ]
 
 [project.scripts]
@@ -25,6 +30,11 @@ dev = [
     "types-openpyxl",
 ]
 
+[tool.uv]
+# rapidocr hard-requires full opencv-python, which needs system libGL; this
+# headless server has none. opencv-python-headless provides the same cv2 API.
+override-dependencies = ["opencv-python; python_version < '3.0'"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
@@ -33,3 +43,8 @@ addopts = "-q"
 python_version = "3.14"
 strict = true
 warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["cv2.*", "rapidocr.*", "pytesseract.*"]
+ignore_missing_imports = true
+follow_untyped_imports = false
