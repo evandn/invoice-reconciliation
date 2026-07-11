@@ -10,13 +10,19 @@ Milestone: M2 (consumed by M3's amount ladder step 2)
 with row/column intact — it drives the summand/rate distinction and HGR's
 property + amount line items.
 
-## Install note (deferred to first use)
+## Revisited at M3 start — hybrid architecture (user-confirmed)
 
-PP-StructureV3 pulls the PaddlePaddle runtime — a heavyweight dependency that
-M2's definition of done (T11, routing) does not exercise. It is installed at
-the start of M3 where table structure is first consumed. If PaddlePaddle lacks
-a Python 3.14 wheel at that point, this gate returns to the user with the
-measured alternatives (Docling, geometry heuristics over Reader A tokens).
+PaddlePaddle ships no CPython 3.14 wheel, so the gate returned to the user.
+Decision: **hybrid + Python 3.13 downgrade** —
+
+- **Digital route (primary):** deterministic geometry over Reader A's native
+  tokens — line clustering by y, amount ↔ property-token pairing. On digital
+  PDFs native coordinates are exact; a vision model only adds noise there.
+  All 8 corpus subset-billing cases are text-native, so this is the measured
+  main path (and keeps the no-OCR corpus pass in minutes, §5.2).
+- **Escalation tier (scans / complex tables):** PP-StructureV3, matching the
+  spec's escalation-ladder architecture (§1, §5.1). The project pins Python
+  3.13 (paddle has cp313 wheels) to keep this tier installable.
 
 ## Alternatives considered
 

@@ -12,3 +12,6 @@ invoices/
 
 # Pipeline outputs
 outputs/
+
+# Persistent test caches (renders + OCR tokens — deterministic, rebuildable)
+tests/.cache/

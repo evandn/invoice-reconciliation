@@ -1,0 +1,200 @@
+"""M3 acceptance tests T12–T14, T18–T24 (text-native scope) — spec §13.
+
+The session fixture verifies every digital-routed paired group in the corpus;
+tests assert the spec's exact measured counts.
+"""
+
+from decimal import Decimal
+
+import pytest
+
+from invoice_recon.verify import GroupResult
+
+
+def _amount_steps(results: dict[str, GroupResult]) -> dict[int | None, int]:
+    counts: dict[int | None, int] = {}
+    for r in results.values():
+        counts[r.amount_ladder_step] = counts.get(r.amount_ladder_step, 0) + 1
+    return counts
+
+
+# T12 — Amount ladder step 1: group Σ printed verbatim in 1,198 digital groups
+# (of 1,208 text-native = 1,206 digital + 2 garbled; the 8 HGR subset cases
+# resolve at step 2, the garbled pair is M4's problem).
+
+
+def test_t12_group_sum_found_at_step_1(corpus_results: dict[str, GroupResult]) -> None:
+    assert len(corpus_results) == 1206  # digital-routed paired groups
+    steps = _amount_steps(corpus_results)
+    assert steps.get(1) == 1198
+    assert steps.get(2) == 8  # every step-1 miss resolves at step 2 (T13)
+
+
+def test_t12_otis_split_aggregates(corpus_results: dict[str, GroupResult]) -> None:
+    otis = [r for r in corpus_results.values() if "Otis" in r.vendor]
+    split = [r for r in otis if r.expected_total == Decimal("1621.77")]
+    assert split, "Otis 1,469.00 + 152.77 = 1,621.77 group exists"
+    assert all(r.amount_ladder_step == 1 for r in split)
+    assert all(r.verdicts["amount"].verdict == "match" for r in split)
+
+
+def test_t12_rubicon_chain(corpus_results: dict[str, GroupResult]) -> None:
+    rub = corpus_results["04142026/ARE/INV-RU19379"]
+    assert rub.verdicts["amount"].verdict == "match"
+    assert rub.amount_ladder_step == 1
+
+
+# T13 — Ladder step 2 (subset billing): HGR 109680 pays 7 of 12 lines;
+# 109701 41/41; none reported as mismatch.
+
+
+def test_t13_hgr_subset_cases(corpus_results: dict[str, GroupResult]) -> None:
+    r109680 = corpus_results["04172026/AGR/109680"]
+    assert r109680.verdicts["amount"].verdict == "match"
+    assert r109680.amount_ladder_step == 2
+    assert "7" in r109680.verdicts["amount"].detail  # pays 7 of 12 lines
+    assert "4,165.00" in r109680.verdicts["amount"].detail
+
+    r109701 = corpus_results["05082026/SLF/109701"]
+    assert r109701.amount_ladder_step == 2
+    assert r109701.verdicts["amount"].verdict == "match"
+
+    step2 = [r for r in corpus_results.values() if r.amount_ladder_step == 2]
+    assert len(step2) == 8
+    assert all(r.verdicts["amount"].verdict == "match" for r in step2)
+
+
+# T14 — Credit memo: −6,225.18 parses, groups, verifies — no sign-related
+# false mismatch.
+
+
+def test_t14_credit_memo(corpus_results: dict[str, GroupResult]) -> None:
+    memo = corpus_results["04172026/ARE/109678"]
+    assert memo.expected_total == Decimal("-6225.18")
+    assert memo.verdicts["amount"].verdict == "match"
+    assert memo.triage != "verified-mismatch"
+
+
+# T24 — Identical-amount distinct invoices verify independently with
+# per-file grounding.
+
+
+def test_t24_identical_amounts_independent(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    blue = [
+        r
+        for r in corpus_results.values()
+        if r.invoice_no_raw in ("500006207", "500006208")
+    ]
+    assert len(blue) == 2
+    assert all(r.expected_total == Decimal("1330.00") for r in blue)
+    assert all(r.verdicts["amount"].verdict == "match" for r in blue)
+    assert blue[0].pdf != blue[1].pdf  # grounded each in its own file
+    assert all(r.verdicts["amount"].bbox is not None for r in blue)
+
+
+# T17 (corpus level) — every recorded invoice-# tier surfaces.
+
+
+def test_t17_corpus_tiers(corpus_results: dict[str, GroupResult]) -> None:
+    def tier(gid: str) -> str:
+        return corpus_results[gid].verdicts["invoice_no"].detail
+
+    assert tier("06252026/AFI/214410-1") == "unicode"  # U+00AD in print
+    assert tier("04012026/SLF/41818-1") == "dash-n"  # -N unprinted
+    assert tier("06092026/SWF/72406228(2)") == "paren-n"
+    assert tier("06022026/AGR/45545.") == "punct"
+
+
+def test_t17_print_quirks(corpus_results: dict[str, GroupResult]) -> None:
+    # Silverstate prints letter-spaced (one token per char) — coalesced (§3.4).
+    assert corpus_results["05122026/AFI/23145"].verdicts["invoice_no"].verdict == "match"
+    # Blue Air's real 9-digit id passes the ABA checksum — shape alone must
+    # not disqualify it (§3.4).
+    assert (
+        corpus_results["06162026/SWF/500006122"].verdicts["invoice_no"].verdict == "match"
+    )
+    # McKinstry prints 10322699 for ledger 1032269 — an extra digit. Extension
+    # is never a tier; this must surface for a human, not match (§3.4).
+    mckinstry = corpus_results["04102026/SWF/1032269"]
+    assert mckinstry.verdicts["invoice_no"].verdict != "match"
+    assert mckinstry.triage == "couldnt-verify"
+
+
+def test_t17_invoice_no_found_in_1204_of_text_native(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # §3.5 measured 1,204/1,208 found under plain normalized search; its 4
+    # misses were the 2 garbled PDFs (not in this digital-only fixture) plus
+    # 41818-1 and 72406228(2) — which the deep AP-decoration tiers recover.
+    # So the digital floor here is 1,204 of 1,206, and the two decorated ids
+    # must match at their deep tiers (asserted in test_t17_corpus_tiers).
+    matched = [
+        r for r in corpus_results.values() if r.verdicts["invoice_no"].verdict == "match"
+    ]
+    assert len(matched) >= 1204
+
+
+# T19 — real date mismatches surface as verified mismatches, grounded.
+
+
+def test_t19_real_date_mismatches(corpus_results: dict[str, GroupResult]) -> None:
+    vortex = corpus_results["04212026/SLF/47 - 2250408"]
+    assert vortex.verdicts["date"].verdict == "mismatch"
+    assert vortex.verdicts["date"].bbox is not None
+
+    tiger = corpus_results["06022026/SLF/196"]
+    assert tiger.verdicts["date"].verdict == "mismatch"
+
+    # Three genuine mismatches found during M3, beyond the spec's original two
+    # (§3.4 correction): AP keyed the printed *due* date for Climatec
+    # 947014331; DMG 2600501513 and IN276226 are keyed one and two days off.
+    keyed_due = corpus_results["04142026/SLF/947014331"]
+    assert keyed_due.verdicts["date"].verdict == "mismatch"
+    assert "2026-03-09" in keyed_due.verdicts["date"].detail
+
+
+def test_t19_exactly_five_date_mismatches_corpus_wide(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # Boilerplate decoys (signature dates, 'date printed', 'get started')
+    # must degrade to unverified, never to a false mismatch (§A.2, T20).
+    mismatched = sorted(
+        gid for gid, r in corpus_results.items() if r.verdicts["date"].verdict == "mismatch"
+    )
+    assert mismatched == [
+        "04142026/SLF/947014331",
+        "04212026/SLF/47 - 2250408",
+        "06022026/SLF/196",
+        "06092026/AGR/2600501513",
+        "07022026/AGR/IN276226",
+    ]
+
+
+# T22 — Rubicon vendor comes from OCR on the wordmark, grounded, high conf.
+
+
+def test_t22_rubicon_logo_vendor(corpus_results: dict[str, GroupResult]) -> None:
+    rub = corpus_results["04142026/ARE/INV-RU19379"]
+    assert rub.verdicts["vendor"].verdict == "match"
+    assert rub.verdicts["vendor"].detail == "ocr-logo"
+    assert rub.verdicts["vendor"].confidence >= 0.99
+
+
+# T23 — vendor rename: div001 verifies under both ledger strings; Wendt/Hidden
+# Eye raises the informational flag (alias-quieting is M7).
+
+
+def test_t23_vendor_rename_and_soft_flag(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    div = [r for r in corpus_results.values() if r.payee_code == "div001"]
+    assert len(div) >= 20
+    assert all(r.verdicts["vendor"].verdict == "match" for r in div)
+
+    wendt = [r for r in corpus_results.values() if r.payee_code == "hes001"]
+    assert wendt
+    for r in wendt:
+        assert r.verdicts["vendor"].verdict == "unverified"  # soft flag only
+        assert r.triage != "verified-mismatch" or r.verdicts["amount"].verdict == "mismatch"

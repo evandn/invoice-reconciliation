@@ -2,7 +2,9 @@
 name = "invoice-recon"
 version = "0.1.0"
 description = "Verifies accounts-payable Excel ledgers against source invoice PDFs and produces a corrected Excel as the source of truth"
-requires-python = ">=3.14"
+# Pinned below 3.14: PaddlePaddle (PP-StructureV3 escalation tier, ADR 0005)
+# ships wheels only through cp313.
+requires-python = ">=3.13,<3.14"
 dependencies = [
     "openpyxl>=3.1",
     "pymupdf>=1.26",
@@ -11,6 +13,13 @@ dependencies = [
     "pytesseract>=0.3.13",
     "opencv-python-headless>=4.10",
     "pillow>=10",
+    "babel>=2.14",
+    "python-dateutil>=2.9",
+    "dateparser>=1.2",
+    "rapidfuzz>=3.9",
+    "jellyfish>=1.0",
+    "paddlepaddle>=3.0",
+    "paddleocr>=3.0",
 ]
 
 [project.scripts]
@@ -40,7 +49,7 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.13"
 strict = true
 warn_unreachable = true
 

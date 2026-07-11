@@ -147,11 +147,14 @@ Exactly-one-xlsx-per-folder · workbook-name = folder-name (a batch holds `04262
 | 12-duplicate-row group (same invoice/EA/property) | `07072026` AFI `100402284890` | physical-row-index identity |
 | 41-property, 41-row group | `05082026` SLF `109701` — *corrected during M1: the corpus's largest is the 42-property, 42-row `04172026` SLF `109685`; v4 conflated the two* | property-heterogeneous groups |
 | 20-page PDF | `06092026` `slfcacooActiveAir6791.pdf` | multi-page navigation |
-| Real date mismatches | `04212026` SLF Vortex `47 - 2250408` (printed 4/13 vs ledger 4/20); `06022026` SLF Tiger Plumbing `196` (printed `5/26/2028` vs ledger 2026-05-28) | genuine discrepancies must surface |
+| Real date mismatches | `04212026` SLF Vortex `47 - 2250408` (printed 4/13 vs ledger 4/20); `06022026` SLF Tiger Plumbing `196` (printed `5/26/2028` vs ledger 2026-05-28); *three more found during M3:* `04142026` SLF Climatec `947014331` (ledger holds the printed **Due Date** 04/08/26; printed `Invoice Date` is 03/09/26 — a keyed-due-date entry), `06092026` AGR DMG `2600501513` (printed `Date 6/8/2026` vs ledger 2026-06-09), and `07022026` AGR `IN276226` (printed `26-Jun-2026` vs ledger 2026-06-28) | genuine discrepancies must surface |
 | Identical-amount distinct invoices | Blue Air `500006207`/`500006208` (both 1,330.00); HGR's repeating 595.00 fees | amount is never identity |
 | Prefix-mismatched pairings (19) | e.g. `04012026` `aficar2wAdvancoFire41811-1.pdf` vs row property `aficar3w` | prefix = tie-break only |
 | Wordmark-logo-only vendor | Rubicon PDFs (e.g. `04142026` `201669RubiconINV-RU19379.pdf`) | OCR-from-logo |
 | Ledger vendor rename mid-corpus | `div001` (`Divisions Inc. dba` → `Divisions Maintenance Group`), `wes008` | code = identity, strings drift |
+| **Extra-digit print** — ledger `1032269`, PDF prints `10322699` under `Invoice #` (*added during M3: §3.5's substring-based "found" count silently absorbed this; token-equality correctly refuses — extension/truncation is never a tier*) | `04102026` SWF McKinstry | surface for human, never match |
+| Letter-spaced text layer (one token per character: `2 3 1 4 5`) | `05122026` AFI `afinvcurSilverstateLocksmith23145.pdf` | single-char-run coalescing |
+| Legit 9-digit invoice id passing the ABA routing checksum | `06162026` SWF Blue Air `500006122` | routing decoys need bank *context*, not shape alone |
 
 ### 3.5 Verifiability measurements (calibration baselines)
 
