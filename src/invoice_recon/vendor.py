@@ -143,8 +143,24 @@ def _phonetic_score(alias_tokens: list[str], window_tokens: list[str]) -> float:
     return 100 * total / len(alias_tokens)
 
 
+def _contains_run(needle: list[str], haystack: list[str]) -> bool:
+    """True when `needle` appears as a contiguous run of whole tokens inside
+    `haystack` — the alias printed intact, extra neighboring words aside."""
+    n = len(needle)
+    if n == 0 or n > len(haystack):
+        return False
+    return any(haystack[i : i + n] == needle for i in range(len(haystack) - n + 1))
+
+
 def _score_window(alias: str, alias_tokens: list[str], window_tokens: list[str]) -> tuple[float, str]:
     window_text = " ".join(window_tokens)
+    # The alias printed intact — a contiguous run of whole tokens — is an exact
+    # identity, not a near-miss: a trailing address or sentence word
+    # ('Secure-A-Door to', 'R&H Mechanical, 1711') must not drag it below the
+    # bar. Whole-token, never char-substring, so 'Ace Fire' can't ride
+    # 'Ace Fireworks' (nor 'ABM' ride 'ABMISSION') to a false 100.
+    if _contains_run(alias_tokens, window_text.split()):
+        return 100.0, "window"
     fuzzy = float(fuzz.token_sort_ratio(alias, window_text))
     phonetic = _phonetic_score(alias_tokens, window_tokens)
     if phonetic > fuzzy:

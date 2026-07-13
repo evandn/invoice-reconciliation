@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
+from typing import Callable
 
 from .extract import Extraction, PageExtraction, pdf_sha256
 from .fields import FieldCandidates
@@ -22,6 +23,7 @@ from .routing import Route
 from .tokens import Bbox, Token, split_line_token
 from .vendor import match_vendor
 from .verify import (
+    VERIFIED_BAND,
     FieldVerdict,
     GroupResult,
     _verify_amount,
@@ -62,6 +64,11 @@ def ocr_extraction(
 
 
 def _normalize_ocr(text: str) -> str:
+    # Only spaces and thousands commas fold away. Currency marks and other
+    # punctuation stay as separators on purpose: stripping them would glue
+    # neighbors ('payment terms $045801' → 'terms045801'), and a value's lead
+    # char would spuriously match the tail of an adjacent word. Value-internal
+    # separators (a dropped hyphen) are recovered by the region re-OCR instead.
     return unicode_fold(text).casefold().replace(" ", "").replace(",", "")
 
 
@@ -99,16 +106,38 @@ def _conf_at(extraction: Extraction, page: int | None, bbox: Bbox | None) -> flo
 
 
 def _corroborate(
-    verdict: FieldVerdict, value_text: str, primary: Extraction, second: Extraction
+    verdict: FieldVerdict,
+    value_text: str,
+    primary: Extraction,
+    second: Extraction,
+    region_agrees: Callable[[int, Bbox, str], bool] | None = None,
 ) -> FieldVerdict:
-    """§8 reconciliation on the OCR route: agreement keeps the OCR confidence;
-    a numeric disagreement is a single-glyph candidate — capped, for a human."""
+    """§8 reconciliation on the OCR route: two agreeing engines keep the OCR
+    confidence; when they disagree, weight them — a near-certain primary read
+    of the ledger's own value stands, an unsure one is a human check."""
     if verdict.verdict != "match" or verdict.page is None:
         return verdict
     ocr_conf = _conf_at(primary, verdict.page, verdict.bbox)
-    if _second_engine_agrees(value_text, verdict.page, second):
+    agrees = _second_engine_agrees(value_text, verdict.page, second)
+    # Full-page OCR is coarse — a total the second engine dropped page-wide can
+    # still read cleanly when its own box is re-OCR'd at region fidelity (the
+    # very read the explanation panel already shows). Corroborate there before
+    # capping to single-source.
+    if not agrees and region_agrees is not None and verdict.bbox is not None:
+        agrees = region_agrees(verdict.page, verdict.bbox, value_text)
+    if agrees:
         confidence = min(0.999, ocr_conf) if ocr_conf else verdict.confidence
+    elif ocr_conf >= VERIFIED_BAND and ocr_conf >= _conf_at(second, verdict.page, verdict.bbox):
+        # Disagreement, but weight by confidence rather than let the weaker
+        # engine veto: the primary read the ledger's exact value more
+        # confidently than the dissenter and clears the verified band. That
+        # near-certain read plus the independently-keyed ledger are
+        # corroboration enough — Tesseract misreading 'S045801' as '$045801' at
+        # lower confidence is its error, not a real ambiguity.
+        confidence = min(verdict.confidence, ocr_conf)
     else:
+        # The primary is itself unsure (or the dissenter is the more confident
+        # reader) — a genuine single-source human check.
         confidence = min(verdict.confidence, ocr_conf or _SINGLE_SOURCE_CAP, _SINGLE_SOURCE_CAP)
     return replace(verdict, confidence=confidence)
 
@@ -149,11 +178,26 @@ def verify_scanned_group(
     primary = ocr_extraction(pdf_bytes, sha, route, render_cache, ocr_cache, primary_reader)
     second = ocr_extraction(pdf_bytes, sha, route, render_cache, ocr_cache, second_reader)
 
+    def region_agrees(page: int, bbox: Bbox, value_text: str) -> bool:
+        """Does the second engine read `value_text` when its own box is
+        re-OCR'd at region fidelity? (pad matches server /api/region-read.)"""
+        pad = 6
+        region: Bbox = (
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(1000, bbox[2] + pad),
+            min(1000, bbox[3] + pad),
+        )
+        png = render_cache.page_png(pdf_bytes, sha, page)
+        tokens = ocr_cache.read_page(second_reader, png, sha=sha, page=page, region=region)
+        joined = _normalize_ocr(" ".join(t.text for t in tokens))
+        return _normalize_ocr(value_text) in joined
+
     cands = FieldCandidates(primary)
     amount, ladder_step = _verify_amount(group, cands)
-    amount = _corroborate(amount, f"{group.expected_total:.2f}", primary, second)
+    amount = _corroborate(amount, f"{group.expected_total:.2f}", primary, second, region_agrees)
     invoice_no = _verify_invoice_no(group, cands)
-    invoice_no = _corroborate(invoice_no, group.invoice_no_raw, primary, second)
+    invoice_no = _corroborate(invoice_no, group.invoice_no_raw, primary, second, region_agrees)
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     if date.verdict == "mismatch":
         # An OCR-only date mismatch may be a misread glyph (5-22 vs 5-27).

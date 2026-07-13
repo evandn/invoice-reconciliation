@@ -21,7 +21,13 @@ from .pairing import InvoiceGroup
 from .parsing import DateReading
 from .routing import RouteKind
 from .tokens import Bbox, Token, split_line_token
-from .vendor import SourceLine, SourceWord, match_vendor, scored_candidates
+from .vendor import (
+    MATCH_THRESHOLD,
+    SourceLine,
+    SourceWord,
+    match_vendor,
+    scored_candidates,
+)
 
 Verdict = Literal["match", "mismatch", "unverified"]
 Triage = Literal["verified", "verified-mismatch", "couldnt-verify"]
@@ -391,7 +397,16 @@ def _assign_invoice_no(cands: FieldCandidates) -> Candidate | None:
 
 
 def _date_context_ok(context: str) -> bool:
-    return not gazetteer.DATE_ANTI.search(context)
+    # A hard anti-label — a competing '<x> date', or a boilerplate decoy like
+    # 'signature'/'printed' — always vetoes. The soft payment-terms 'due' ('due
+    # on receipt') vetoes too, UNLESS the value is explicitly labeled an invoice
+    # date: an adjacent terms line jammed into the context must not suppress a
+    # date the letterhead plainly calls the invoice date (#9270).
+    if gazetteer.DATE_HARD_ANTI.search(context):
+        return False
+    if gazetteer.DATE_ANTI.search(context) and not gazetteer.DATE_POSITIVE.search(context):
+        return False
+    return True
 
 
 def _near(inner: Bbox | None, outer: Bbox | None, distance: int = 80) -> bool:
@@ -563,6 +578,20 @@ def _overlaps(a: Bbox, b: Bbox) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _vendor_match_confidence(score: float) -> float:
+    """A native window that cleared the match bar is a match, not a near-miss:
+    map the score band [MATCH_THRESHOLD, 100] onto the verified band
+    [0.90, 1.0], so a strong-but-imperfect name ('Electric Drain & Sewer
+    Rooter' for ledger '… Rooter Service, Inc.') reads as matched rather than a
+    light review. The raw score still shows in the explanation panel. Vendor is
+    a soft signal (triage excludes it), so trusting a cleared bar is safe; the
+    OCR-logo and scan paths keep their own lower, OCR-earned confidences."""
+    span = 100.0 - MATCH_THRESHOLD
+    if span <= 0:
+        return 1.0
+    return round(0.90 + 0.10 * min(score - MATCH_THRESHOLD, span) / span, 3)
+
+
 def _verify_vendor(
     group: InvoiceGroup,
     aliases: frozenset[str],
@@ -575,7 +604,7 @@ def _verify_vendor(
     if native is not None:
         return FieldVerdict(
             "match",
-            native.score / 100,
+            _vendor_match_confidence(native.score),
             "native",
             native.page,
             native.bbox,
@@ -631,10 +660,36 @@ _NOT_VENDOR_RE = re.compile(
 )
 
 
+# A letterhead line often prints the company name beside address/contact
+# columns; the not-found hint should show the name alone. Words further apart
+# than this are a different column block.
+_HINT_COLUMN_GAP = 35  # 0–1000 page units
+
+
+def _company_segment(line: Line) -> Line:
+    """The column segment of `line` carrying the legal-suffix token — the
+    letterhead name, not the address or contact column printed beside it
+    ('Woodlawns Landscape Company', not '… Amy McConnell Net 30')."""
+    segments: list[list[Token]] = []
+    current: list[Token] = []
+    for tok in line.tokens:  # already x-sorted
+        if current and tok.bbox[0] - current[-1].bbox[2] > _HINT_COLUMN_GAP:
+            segments.append(current)
+            current = []
+        current.append(tok)
+    if current:
+        segments.append(current)
+    for seg in segments:
+        if _LEGAL_SUFFIX_RE.search(" ".join(t.text for t in seg)):
+            return Line(line.page, line.index, tuple(seg))
+    return line
+
+
 def _suggest_vendor_line(cands: FieldCandidates) -> Line | None:
     """Heuristic: the topmost page-1 line carrying a legal-suffix token that
     is not inside a bill-to/remit block — likeliest to be the issuing
-    company's name (§A.7 warns those blocks name *other* companies)."""
+    company's name (§A.7 warns those blocks name *other* companies). Narrowed
+    to the name's own column so the hint doesn't span the contact block."""
     page_lines = [line for line in cands.lines if line.page == 1 and line.y_center < 400]
     for index, line in enumerate(page_lines):
         if not _LEGAL_SUFFIX_RE.search(line.text):
@@ -644,7 +699,7 @@ def _suggest_vendor_line(cands: FieldCandidates) -> Line | None:
         )
         if _NOT_VENDOR_RE.search(neighborhood):
             continue
-        return line
+        return _company_segment(line)
     return None
 
 

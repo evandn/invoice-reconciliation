@@ -235,6 +235,42 @@ def test_vendor_name_only_in_graphic_logo_reads_via_ocr(
     assert abm.verdicts["vendor"].bbox is not None
 
 
+def test_vendor_name_followed_by_trailing_word_is_full_match(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # The vendor name prints exactly, just run together with the next word —
+    # 'Contact Secure-A-Door to pay.', 'R&H Mechanical, 1711 …'. The name IS
+    # the identity; a trailing sentence/address word must not demote it to a
+    # near-miss review. It reads as a complete high-confidence match.
+    for gid in ("04012026/SLF/15070", "04012026/SWF/71887815"):
+        vendor = corpus_results[gid].verdicts["vendor"]
+        assert vendor.verdict == "match", gid
+        assert vendor.confidence >= 0.9, (gid, vendor.confidence)
+
+
+def test_invoice_date_labeled_survives_adjacent_due_terms(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # #9270 prints 'Invoice date: 04/14/2026' with a 'due on receipt' terms line
+    # jammed into the same context window. The explicit invoice-date label must
+    # not be vetoed by the payment-terms 'due' — the date matches the ledger.
+    r = corpus_results["04172026/SLF/9270"]
+    assert r.verdicts["date"].verdict == "match"
+    assert r.verdicts["date"].bbox is not None
+
+
+def test_vendor_name_minus_descriptor_reads_as_match(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # Ledger 'Electric Drain & Sewer Rooter Service, Inc.' prints 'Electric
+    # Drain & Sewer Rooter' — the same name minus a trailing descriptor. It
+    # cleared the match bar, so it sits in the verified band, not a sub-0.9
+    # light review dragged down by the missing 'Service'.
+    r = corpus_results["04102026/AGR/904984"]
+    assert r.verdicts["vendor"].verdict == "match"
+    assert r.verdicts["vendor"].confidence >= 0.90
+
+
 def test_t23_vendor_rename_and_soft_flag(
     corpus_results: dict[str, GroupResult],
 ) -> None:

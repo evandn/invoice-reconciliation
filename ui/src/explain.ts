@@ -60,36 +60,48 @@ export function explainVerdict(field: Field, v: FieldVerdict): string {
   return v.detail ? `Not confirmed — ${v.detail}.` : "Not confirmed in the PDF.";
 }
 
-export type DiffChar = { ch: string; kind: "same" | "changed" };
+// One aligned column of the diff: a character (matched or changed) or `null`
+// for a gap — a position present on the other row but missing on this one.
+export type DiffCell = { ch: string; changed: boolean } | null;
 
-/** Character-level LCS diff so keyed-id discrepancies show *which* digits
- * differ (Smith Fire: 1011099 vs printed 10011099 — one inserted zero). */
-export function diffChars(a: string, b: string): { a: DiffChar[]; b: DiffChar[] } {
+/** Character-level LCS diff aligned into shared columns, so the Excel and PDF
+ * rows can stack with each glyph directly above its counterpart (a gap marks
+ * where one side has an extra character). Smith Fire: 1011099 vs printed
+ * 10011099 — the inserted zero sits in its own column with a gap opposite. */
+export function alignedDiff(a: string, b: string): { top: DiffCell[]; bottom: DiffCell[] } {
   const m = a.length;
   const n = b.length;
   const lcs: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
   for (let i = m - 1; i >= 0; i--)
     for (let j = n - 1; j >= 0; j--)
       lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-  const outA: DiffChar[] = [];
-  const outB: DiffChar[] = [];
+  const top: DiffCell[] = [];
+  const bottom: DiffCell[] = [];
   let i = 0;
   let j = 0;
   while (i < m && j < n) {
     if (a[i] === b[j]) {
-      outA.push({ ch: a[i], kind: "same" });
-      outB.push({ ch: b[j], kind: "same" });
+      top.push({ ch: a[i], changed: false });
+      bottom.push({ ch: b[j], changed: false });
       i++;
       j++;
     } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
-      outA.push({ ch: a[i], kind: "changed" });
+      top.push({ ch: a[i], changed: true }); // only in Excel — gap below
+      bottom.push(null);
       i++;
     } else {
-      outB.push({ ch: b[j], kind: "changed" });
+      top.push(null); // only in the PDF — gap above
+      bottom.push({ ch: b[j], changed: true });
       j++;
     }
   }
-  while (i < m) outA.push({ ch: a[i++], kind: "changed" });
-  while (j < n) outB.push({ ch: b[j++], kind: "changed" });
-  return { a: outA, b: outB };
+  while (i < m) {
+    top.push({ ch: a[i++], changed: true });
+    bottom.push(null);
+  }
+  while (j < n) {
+    top.push(null);
+    bottom.push({ ch: b[j++], changed: true });
+  }
+  return { top, bottom };
 }

@@ -33,7 +33,7 @@ from .jobs import JobManager
 from .ledger import FolderLedger, LedgerFormatError, LedgerRow, load_folder_ledger
 from .pairing import build_groups, pair_folder
 from .pipeline import build_alias_registry
-from .tokens import Bbox
+from .tokens import Bbox, Token
 from .zipwalk import Batch, EntityFolder, scan_batch
 
 _MAX_FILE_BYTES = 500 * 1024 * 1024  # one zip or member file
@@ -508,16 +508,37 @@ def create_app(
         )
         sha = extraction.pdf_sha256
         png = state.jobs.render_cache.page_png(pdf_data, sha, page)
-        engines = []
-        for reader in state.jobs.readers:
-            read = state.jobs.ocr_cache.read_page(
-                reader, png, sha=sha, page=page, region=region
+
+        def _in_region(bbox: Bbox) -> bool:
+            return (
+                bbox[0] < region[2]
+                and region[0] < bbox[2]
+                and bbox[1] < region[3]
+                and region[1] < bbox[3]
             )
+
+        engines = []
+        # Generic 'model-N' labels, not the engine names — the review app never
+        # discloses which recognition stack it runs.
+        for index, reader in enumerate(state.jobs.readers, start=1):
+            # Prefer the full-page read the pipeline actually matched on: a fresh
+            # crop of the tight box often reads *worse* (it loses surrounding
+            # context), which would misrepresent why a value verified. Fall back
+            # to a focused re-read only when the full page wasn't OCR'd (digital
+            # docs) or placed nothing at this spot.
+            tokens: tuple[Token, ...] = ()
+            if state.jobs.ocr_cache.cached(sha=sha, page=page, source=reader.source):
+                full = state.jobs.ocr_cache.read_page(reader, png, sha=sha, page=page)
+                tokens = tuple(t for t in full if _in_region(t.bbox))
+            if not tokens:
+                tokens = state.jobs.ocr_cache.read_page(
+                    reader, png, sha=sha, page=page, region=region
+                )
             engines.append(
                 {
-                    "engine": reader.source,
-                    "text": " ".join(t.text for t in read).strip(),
-                    "conf": min((t.conf for t in read if t.conf is not None), default=None),
+                    "engine": f"model-{index}",
+                    "text": " ".join(t.text for t in tokens).strip(),
+                    "conf": min((t.conf for t in tokens if t.conf is not None), default=None),
                 }
             )
         return {

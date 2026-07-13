@@ -25,8 +25,19 @@ from .verify import GroupResult
 # unified and per-dba-part paren-stripped alias variants — Preferred
 # Plumbing's logo matches its '(Modesto)'-tagged ledger string; v9:
 # content-differing id tiers back below the band — a printed value that
-# differs in content always gets a human, no assumptions).
-ARTIFACT_VERSION = 9
+# differs in content always gets a human, no assumptions; v10: a window that
+# fully contains the alias as a contiguous run scores as an exact match —
+# 'Secure-A-Door to', 'R&H Mechanical, 1711' are complete vendor matches, not
+# near-misses dragged down by a trailing address/sentence word; v11: scan
+# corroboration re-OCRs the matched box at region fidelity before the
+# single-source cap (a total the coarse full-page pass missed, or an id it
+# split, is confirmed there); a native vendor match maps to the verified band;
+# the 'due' terms label no longer vetoes an explicitly-labeled invoice date;
+# the not-found vendor hint is narrowed to the name's own column; v12: OCR
+# corroboration weights the engines by confidence — a near-certain primary read
+# of the ledger's own value stands over a lower-confidence dissent from the
+# weaker engine ('$045801'/'1N274592'), only an unsure primary stays a review).
+ARTIFACT_VERSION = 12
 
 
 class ArtifactStore:

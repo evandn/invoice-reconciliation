@@ -292,6 +292,7 @@ export function FileList({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search folders"
+            title="Search uploaded batches and folders by name"
           />
           {query === "" && (
             <kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 select-none rounded border bg-muted px-1 text-[10px] font-medium text-muted-foreground/80">

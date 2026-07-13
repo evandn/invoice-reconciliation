@@ -10,7 +10,7 @@
 //   the Excel value appears (mismatch forensics).
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Minus, Plus, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Eye, EyeOff, Minus, Plus, Search, X } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
@@ -261,6 +261,9 @@ export function PdfPanel({
   const [nativeEntries, setNativeEntries] = useState<SearchEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
+  // Momentary peek behind the boxes — never a sticky preference (see the
+  // reset effect below).
+  const [boxesHidden, setBoxesHidden] = useState(false);
 
   const tokensQuery = useQuery({
     queryKey: ["tokens", batch, member],
@@ -477,6 +480,21 @@ export function PdfPanel({
     [highlights],
   );
 
+  // Hiding the boxes is a temporary look behind them: any fresh spreadsheet
+  // selection (new highlights) or re-click (new jump) brings them back.
+  useEffect(() => setBoxesHidden(false), [highlights, jump]);
+
+  // PDF type, mirroring the backend route (routing.route_from_kinds): a single
+  // coherent text page makes the document digital; text-but-incoherent is
+  // garbled; no text at all is a scan.
+  const pdfType = useMemo<string | null>(() => {
+    const kinds = new Set(pageKinds.values());
+    if (kinds.size === 0) return null;
+    if (kinds.has("text")) return "Digital";
+    if (kinds.has("garbled")) return "Garbled";
+    return "Scanned";
+  }, [pageKinds]);
+
   return (
     <section className="flex h-full min-h-0 flex-col bg-muted/60">
       <header className="flex h-11 items-center gap-2.5 border-b bg-card px-3">
@@ -495,6 +513,7 @@ export function PdfPanel({
             className="h-8 w-44 pl-8 pr-8 text-[13px]"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            title="Find text anywhere in this invoice"
             onKeyDown={(e) => {
               if (e.key === "Enter") stepSearch(e.shiftKey ? -1 : 1);
               if (e.key === "Escape") {
@@ -583,7 +602,11 @@ export function PdfPanel({
             <span
               key={f}
               className={located ? "flex items-center gap-1.5" : "flex items-center gap-1.5 opacity-40"}
-              title={located ? undefined : "not located in this PDF"}
+              title={
+                located
+                  ? `A box in this color outlines the ${FIELD_META[f].label.toLowerCase()} in the invoice below`
+                  : `The ${FIELD_META[f].label.toLowerCase()} was not found in this invoice`
+              }
             >
               <span
                 className="inline-block h-2.5 w-3.5 rounded-sm border-2"
@@ -594,11 +617,41 @@ export function PdfPanel({
           );
         })}
         {highlights.some((h) => h.kind === "excel") && (
-          <span className="flex items-center gap-1.5">
+          <span
+            className="flex items-center gap-1.5"
+            title="Dashed boxes mark where the ledger's value shows up in the invoice — handy when the two disagree"
+          >
             <span className="inline-block h-2.5 w-3.5 rounded-sm border-2 border-dashed border-amber-500 bg-amber-400/20" />
             Excel value found here
           </span>
         )}
+        <div className="ml-auto flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setBoxesHidden((v) => !v)}
+            className="flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
+            title={
+              boxesHidden
+                ? "Show the highlight boxes"
+                : "Hide every highlight box to read the values beneath — restored on the next spreadsheet click"
+            }
+          >
+            {boxesHidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+            {boxesHidden ? "Show boxes" : "Hide boxes"}
+          </button>
+          {pdfType && (
+            <span
+              className="font-medium uppercase tracking-wide text-muted-foreground/80"
+              title={
+                pdfType === "Digital"
+                  ? "This invoice arrived as a digital file — its text is read straight from the file."
+                  : "This invoice arrived as a scanned or photographed image — its text is read from the picture, so values get an extra cross-check."
+              }
+            >
+              {pdfType}
+            </span>
+          )}
+        </div>
       </div>
       <div
         ref={scrollRef}
@@ -622,9 +675,10 @@ export function PdfPanel({
                   scale={scale}
                   shouldRender={pageNo >= range[0] && pageNo <= range[1]}
                   tokens={tokens.filter((t) => t.page === pageNo)}
-                  highlights={[...highlights, ...searchHighlights].filter(
-                    (h) => h.page === pageNo,
-                  )}
+                  highlights={[
+                    ...(boxesHidden ? [] : highlights),
+                    ...searchHighlights,
+                  ].filter((h) => h.page === pageNo)}
                 />
               );
             })}

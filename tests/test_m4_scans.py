@@ -100,6 +100,28 @@ def test_garbled_wsf_pdfs_verify_via_ocr(scan_results: dict[str, GroupResult]) -
         assert r.verdicts["invoice_no"].verdict == "match", r.group_id
 
 
+def test_scan_matches_survive_a_weak_engine_dissent(
+    scan_results: dict[str, GroupResult],
+) -> None:
+    # A scanned value the primary engine read equal to the independently-keyed
+    # ledger reads as a match, not a single-source review — whether the second
+    # engine corroborated it once its own box was re-OCR'd at region fidelity (a
+    # total the coarse full-page pass missed, $750.00 / $1,085.00, or an id it
+    # split, '26-41 995'), or merely stumbled on one glyph the near-certain
+    # primary got right ('$045801' vs 'S045801', '1N274592' vs 'IN274592'). The
+    # weaker engine's low-confidence dissent no longer forces a human review.
+    for gid, field in [
+        ("04212026/ARE/188", "amount"),
+        ("05052026/SWF/26-41995", "invoice_no"),
+        ("05122026/SLF/191", "amount"),
+        ("04102026/ARE/S045801", "invoice_no"),
+        ("05122026/AGR/IN274592", "invoice_no"),
+    ]:
+        v = scan_results[gid].verdicts[field]
+        assert v.verdict == "match", gid
+        assert v.confidence >= 0.90, (gid, v.confidence)
+
+
 def test_scan_amounts_overall(scan_results: dict[str, GroupResult]) -> None:
     matched = [r for r in scan_results.values() if r.verdicts["amount"].verdict == "match"]
     # Scans OCR at ≥0.998 on this corpus (§7 D4) — expect near-total coverage;

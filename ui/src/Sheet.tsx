@@ -158,9 +158,12 @@ export function Sheet({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Search text and expanded rows are folder-specific, so they clear on folder
+  // change. The match/review filter is a viewing mode the reviewer sets once
+  // and keeps while scanning folder to folder (e.g. jumping through only the
+  // rows needing review) — so it deliberately persists.
   useEffect(() => {
     setQuery("");
-    setStateFilter("all");
     setExpanded(new Set());
   }, [payload.batch, payload.entity]);
 
@@ -231,7 +234,7 @@ export function Sheet({
       value: "all",
       icon: List,
       count: counts.all,
-      title: "Show all invoice groups",
+      title: "Show every invoice in this folder. This choice stays on as you move between folders.",
       activeClass: "border-blue-400 bg-blue-50 text-blue-900",
       iconClass: "text-muted-foreground",
     },
@@ -239,7 +242,7 @@ export function Sheet({
       value: "review",
       icon: CircleX,
       count: counts.review,
-      title: "Show only groups needing review",
+      title: "Show only invoices that need a human check — a value disagrees with the PDF, wasn't found, or couldn't be confirmed. Stays on across folders.",
       activeClass: "border-red-400 bg-red-50 text-red-900",
       iconClass: "text-red-600",
     },
@@ -247,7 +250,7 @@ export function Sheet({
       value: "match",
       icon: CircleCheck,
       count: counts.match,
-      title: "Show only matched groups",
+      title: "Show only invoices fully confirmed against their PDF. Stays on across folders.",
       activeClass: "border-emerald-400 bg-emerald-50 text-emerald-900",
       iconClass: "text-emerald-600",
     },
@@ -272,7 +275,10 @@ export function Sheet({
           </span>
         </nav>
         {processing && (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-amber-700">
+          <span
+            className="flex shrink-0 items-center gap-1 text-xs text-amber-700"
+            title="Checking these invoices against their PDFs. Results fill in as it finishes."
+          >
             <Loader2 className="size-3 animate-spin" /> verifying…
           </span>
         )}
@@ -286,6 +292,7 @@ export function Sheet({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search all columns"
+            title="Search by invoice number, date, amount, vendor, or file name"
           />
           {query === "" && (
             <kbd className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 select-none rounded border bg-muted px-1 text-[10px] font-medium text-muted-foreground/80">
@@ -332,7 +339,7 @@ export function Sheet({
                 key={field}
                 className="group flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[12.5px] font-semibold"
                 onClick={column.getToggleSortingHandler()}
-                title="Click to sort"
+                title={`Click to sort by ${FIELD_META[field].label}. The colored dot is this field's highlight color in the invoice.`}
               >
                 <span
                   className="size-2 shrink-0 rounded-[3px]"
@@ -390,9 +397,11 @@ export function Sheet({
                             "rounded-sm outline outline-2 -outline-offset-2 outline-blue-600",
                         )}
                         title={
-                          verdict
-                            ? `${verdict.verdict} (${verdict.confidence.toFixed(2)}) — ${verdict.detail}`
-                            : undefined
+                          group.result == null
+                            ? "Still checking this invoice…"
+                            : cellNeedsReview(verdict)
+                              ? "Needs your review — click to see why"
+                              : "Confirmed against the invoice — click to see the evidence"
                         }
                         onClick={(e) => {
                           e.stopPropagation();
@@ -404,14 +413,17 @@ export function Sheet({
                             <span className={cn(negative && "font-semibold text-violet-700")}>
                               {money(group.excel.amount)}
                               {negative && (
-                                <Badge className="ml-1.5 h-4 bg-violet-100 px-1 text-[9.5px] font-bold text-violet-800">
+                                <Badge
+                                  className="ml-1.5 h-4 bg-violet-100 px-1 text-[9.5px] font-bold text-violet-800"
+                                  title="Credit memo — a negative amount (money owed back), not a charge"
+                                >
                                   credit
                                 </Badge>
                               )}
                               {group.rows.length > 1 && (
                                 <button
                                   className="ml-2 inline-flex items-center text-[11px] text-primary hover:underline"
-                                  title="Show the ledger rows in this group"
+                                  title="See the individual ledger rows that add up to this total"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setExpanded((s) => {

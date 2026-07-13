@@ -43,7 +43,11 @@ Three resizable panels (drag the dividers; sizes persist):
    prints: when AP decorated the ledger id (ledger `41818-1`, printed
    `41818` — the `-N` is AP's own bookkeeping suffix), the difference stays
    visible even though the pair is a match, with the reasoning in the
-   explanation panel. The raw printed span always lives there too.
+   explanation panel. Dates follow the same honesty rule: when a PDF prints
+   only a month and year (`May 2026`), the extracted date shows the
+   year-month (`2026-05`), never the ledger's fabricated day-of-month, so the
+   unconfirmed day is visible and drives the diff — the pair sits in review at
+   month-level confidence. The raw printed span always lives there too.
    Cells know **two states**: *match* (Excel equals the extracted value,
    with verified-band confidence) and *review* (it disagrees in content,
    wasn't found, or matched only weakly — either way a human looks, no
@@ -74,10 +78,14 @@ Three resizable panels (drag the dividers; sizes persist):
    logos, images with text — as one span per printed line so copies keep
    single spaces. The legend always lists all four fields in their fixed
    colors (blue = number, purple = date, green = amount, orange = vendor),
-   dimming any not located in this PDF. Field boxes are drawn as colored
-   outlines with no fill, so the printed text under them stays legible and
-   padded for clearance; clicking a cell gives that field's box a **yellow
-   fill** (the border stays the same width) and scrolls it into view.
+   dimming any not located in this PDF. On the same line, a **Hide boxes**
+   toggle (eye icon) temporarily suppresses every field and dashed box so the
+   values beneath read clearly — the next spreadsheet click restores them, so
+   it never sticks — and a right-aligned **PDF type** tag (`DIGITAL` /
+   `SCANNED` / `GARBLED`) names how this document was read. Field boxes are
+   drawn as colored outlines with no fill, so the printed text under them stays
+   legible and padded for clearance; clicking a cell gives that field's box a
+   **yellow fill** (the border stays the same width) and scrolls it into view.
    **Dashed yellow** boxes mark every place the *Excel* value appears in the
    PDF — the fastest way to see where a mismatched ledger entry came from
    (e.g. a keyed Due Date); a hit that sits essentially on top of the field

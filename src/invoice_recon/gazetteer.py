@@ -22,6 +22,17 @@ DATE_ANTI = _compile(
         "expires", "expiration",
     ]
 )
+# The anti-labels an explicit 'invoice date' can NOT override: competing '<x>
+# date' labels and boilerplate decoys. Bare 'due' (payment terms, 'due on
+# receipt') is the one soft anti — an invoice-date label printed right beside
+# it must still count (see verify._date_context_ok).
+DATE_HARD_ANTI = _compile(
+    [
+        "due date", "invoice due date", "service date", "completed date",
+        "billing date", "inspect date", "signature", "printed", "started",
+        "expires", "expiration",
+    ]
+)
 
 
 def is_bare_date_label(left_tail: str, above: str) -> bool:

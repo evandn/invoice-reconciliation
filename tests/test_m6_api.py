@@ -152,8 +152,9 @@ def test_region_read_reports_all_readers(api: TestClient) -> None:
         },
     ).json()
     assert "6,225.18" in payload["native"]["text"].replace(" ", "")
+    # Generic 'model-N' labels only — the API never names the recognition stack.
     engines = {e["engine"] for e in payload["engines"]}
-    assert engines == {"rapidocr", "tesseract"}
+    assert engines == {"model-1", "model-2"}
 
 
 def test_region_read_validates_bounds(api: TestClient) -> None:

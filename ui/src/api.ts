@@ -211,7 +211,14 @@ export function normalizedExtracted(
     // echoing the Excel value would fake an exact print. Dates/amounts are
     // typed-equal on a match, so the Excel rendering is the honest
     // normalized form.
-    if (field === "invoice_no") return verdict.text.replace(/^#/, "");
+    // Strip the '#' label glyph and any spacing around it ('# 41818' prints
+    // the label and the number as separate tokens) so the number aligns
+    // cleanly against the ledger value in the diff.
+    if (field === "invoice_no") return verdict.text.replace(/^#\s*/, "").trim();
+    // A month-only print ('May 2026') confirms the year and month but NOT the
+    // day — show the year-month, never the ledger's fabricated day-of-month,
+    // so the missing day is visible (and drives the diff) rather than hidden.
+    if (field === "date" && verdict.detail === "month-only") return excel.slice(0, 7);
     return field === "vendor" ? verdict.text : excel;
   }
   if (field === "date") {
@@ -224,6 +231,6 @@ export function normalizedExtracted(
     const digits = raw.replace(/[()−-]/g, "");
     if (/^\d+(\.\d+)?$/.test(digits)) return (negative ? "-" : "") + digits;
   }
-  if (field === "invoice_no") return verdict.text.replace(/^#/, "");
+  if (field === "invoice_no") return verdict.text.replace(/^#\s*/, "").trim();
   return verdict.text;
 }

@@ -1,6 +1,6 @@
-// Bottom-of-middle-panel explanation: why the verdict, what every reader
-// (native text layer, RapidOCR, Tesseract) sees at the grounded region, the
-// arithmetic evidence, and every place the Excel value appears in the PDF.
+// Bottom-of-middle-panel explanation: why the verdict, what each reader (the
+// embedded text layer and the recognition models) sees at the grounded region,
+// the arithmetic evidence, and every place the Excel value appears in the PDF.
 
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -8,11 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api, Bbox, Field, FIELD_META, GroupRow, normalizedExtracted } from "./api";
 import {
-  diffChars,
+  alignedDiff,
+  DiffCell,
   explainConfidence,
   explainInvoiceTier,
   explainLadder,
-  explainRoute,
   explainVerdict,
 } from "./explain";
 
@@ -36,6 +36,23 @@ function stateLabel(verdict: { verdict: string; confidence: number }): {
     : { label: "Review", className: "text-red-700" };
 }
 
+// One column of the stacked diff: a matched glyph, a changed glyph (red), or a
+// gap — a dim tinted slot holding the column where the other row has an extra
+// character, so the two rows stay glyph-aligned.
+function diffCell(cell: DiffCell, i: number) {
+  if (cell == null)
+    return (
+      <span key={i} className="bg-red-100/60 text-transparent">
+        {" "}
+      </span>
+    );
+  return (
+    <span key={i} className={cn(cell.changed && "bg-red-100 font-bold text-red-700")}>
+      {cell.ch}
+    </span>
+  );
+}
+
 export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
   const verdict = group.result?.verdicts[field];
   const readsQuery = useQuery({
@@ -54,12 +71,12 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
         style={{ background: FIELD_META[field].color }}
       />
       <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-        {FIELD_META[field].label} — {group.excel.vendor}
+        {FIELD_META[field].label}
       </h3>
       <button
         className="rounded p-1 text-muted-foreground hover:bg-accent"
         onClick={onClose}
-        title="Close"
+        title="Close this panel"
       >
         <X className="size-3.5" />
       </button>
@@ -89,7 +106,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
   const extracted = normalizedExtracted(field, excelValue, verdict);
   const diff =
     needsReview && extracted != null && extracted !== excelValue
-      ? diffChars(excelValue, extracted)
+      ? alignedDiff(excelValue, extracted)
       : null;
   const candidates = field === "vendor" ? (group.result.evidence.vendor_candidates ?? []) : [];
 
@@ -105,44 +122,37 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
       </p>
 
       {diff && (
-        <p className="mt-1 font-mono text-[13px]">
-          Excel:{" "}
-          {diff.a.map((c, i) => (
-            <span
-              key={i}
-              className={cn(c.kind === "changed" && "rounded-sm bg-red-100 font-bold text-red-700")}
-            >
-              {c.ch}
-            </span>
-          ))}
-          {"  →  PDF: "}
-          {diff.b.map((c, i) => (
-            <span
-              key={i}
-              className={cn(c.kind === "changed" && "rounded-sm bg-red-100 font-bold text-red-700")}
-            >
-              {c.ch}
-            </span>
-          ))}
-        </p>
+        // Stack the values with each glyph directly above its counterpart, so
+        // the reviewer compares them column by column; a gap (dim slot) marks
+        // where one side has a character the other doesn't.
+        <div className="mt-1 font-mono text-[13px] leading-snug">
+          <div className="flex gap-2">
+            <span className="w-10 shrink-0 text-muted-foreground">Excel</span>
+            <span className="whitespace-pre">{diff.top.map(diffCell)}</span>
+          </div>
+          <div className="flex gap-2">
+            <span className="w-10 shrink-0 text-muted-foreground">PDF</span>
+            <span className="whitespace-pre">{diff.bottom.map(diffCell)}</span>
+          </div>
+        </div>
       )}
 
       <table className="mt-1.5 w-full text-[12.5px]">
         <tbody className="[&_th]:w-[130px] [&_th]:whitespace-nowrap [&_th]:py-0.5 [&_th]:pr-3 [&_th]:text-left [&_th]:align-top [&_th]:font-semibold [&_th]:text-muted-foreground [&_td]:break-words [&_td]:py-0.5">
           <tr>
-            <th>Excel value</th>
+            <th title="The value from your Excel ledger">Excel value</th>
             <td>{excelValue}</td>
             <td className="w-[90px]" />
           </tr>
           <tr>
-            <th>Native text layer</th>
+            <th title="Text stored inside the PDF file itself">Text layer</th>
             <td>
               {verdict.bbox ? (
                 readsQuery.isPending ? (
                   <Skeleton className="h-4 w-32" />
                 ) : reads ? (
                   reads.native.text || (
-                    <em className="text-muted-foreground/70">no native text at this spot</em>
+                    <em className="text-muted-foreground/70">no text at this spot</em>
                   )
                 ) : (
                   String(readsQuery.error ?? "unavailable")
@@ -153,9 +163,11 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
             </td>
             <td />
           </tr>
-          {reads?.engines.map((engine) => (
-            <tr key={engine.engine}>
-              <th>{engine.engine === "rapidocr" ? "OCR 1 (RapidOCR)" : "OCR 2 (Tesseract)"}</th>
+          {reads?.engines.map((engine, i) => (
+            <tr key={i}>
+              <th title="An independent automated read of this exact spot. We compare two so a single misread doesn't slip through; the percentage is how sure that read is.">
+                Model {i + 1}
+              </th>
               <td>
                 {engine.text || <em className="text-muted-foreground/70">nothing read</em>}
               </td>
@@ -166,7 +178,9 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           ))}
           {field === "amount" && (
             <tr>
-              <th>Arithmetic</th>
+              <th title="How the group's total was checked against the amounts printed in the invoice">
+                Arithmetic
+              </th>
               <td colSpan={2}>
                 {explainLadder(group.result.ladder_step)}{" "}
                 {verdict.detail && `(${verdict.detail})`}
@@ -175,33 +189,21 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           )}
           {field === "invoice_no" && verdict.verdict === "match" && (
             <tr>
-              <th>Match tier</th>
+              <th title="How the printed invoice number lines up with the ledger's — matched exactly, or matched after ignoring a formatting difference">
+                Match tier
+              </th>
               <td colSpan={2}>{explainInvoiceTier(verdict.detail)}</td>
             </tr>
           )}
-          <tr>
-            <th>How it was read</th>
-            <td colSpan={2}>
-              {explainRoute(group.result.route)}
-              {group.result.evidence.junk_markers &&
-                " Mail-merge junk text detected; its labels are ignored."}
-            </td>
-          </tr>
-          <tr>
-            <th>Pairing</th>
-            <td colSpan={2}>
-              <code className="rounded bg-muted px-1 py-0.5 text-[11.5px]">
-                {group.pdf_name ?? "no PDF"}
-              </code>
-              {group.tier === "punct" && " — paired after stripping trailing punctuation"}
-            </td>
-          </tr>
         </tbody>
       </table>
 
       {candidates.length > 0 && (
         <div className="mt-2">
-          <h4 className="text-xs font-semibold text-muted-foreground">
+          <h4
+            className="text-xs font-semibold text-muted-foreground"
+            title="The names printed on the invoice that came closest to the ledger's vendor. A higher number means a closer match. Click one to jump to it."
+          >
             Closest vendor lines seen
           </h4>
           <ul className="ml-4 list-disc text-[12.5px]">
@@ -210,6 +212,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
                 <button
                   className="text-primary underline-offset-2 hover:underline disabled:text-muted-foreground disabled:no-underline"
                   disabled={!candidate.bbox || !candidate.page}
+                  title="Jump to this line in the invoice"
                   onClick={() =>
                     candidate.bbox &&
                     candidate.page &&
@@ -218,8 +221,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
                 >
                   “{candidate.text}”
                 </button>{" "}
-                score {candidate.score.toFixed(0)}
-                {candidate.method === "phonetic" && " (phonetic)"}
+                closeness {candidate.score.toFixed(0)}
               </li>
             ))}
           </ul>
@@ -236,6 +238,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
               <li key={index}>
                 <button
                   className="text-primary underline-offset-2 hover:underline"
+                  title="Jump to this spot in the invoice"
                   onClick={() => onJump(hit.page, hit.bbox)}
                 >
                   page {hit.page}
