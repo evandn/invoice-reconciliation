@@ -1,7 +1,7 @@
-// Plain-language explanations for pipeline evidence (feedback: raw tier and
-// ladder codes were unreadable).
+// Plain-language explanations for pipeline evidence — raw tier and ladder
+// codes are unreadable to AP reviewers.
 
-import { FieldVerdict, GroupResult } from "./api";
+import { Field, FieldVerdict, GroupResult } from "./api";
 
 const TIER_TEXT: Record<string, string> = {
   exact: "matches the printed number exactly",
@@ -20,10 +20,12 @@ export function explainInvoiceTier(detail: string): string {
 }
 
 export function explainLadder(step: number | null): string {
-  if (step === 1) return "The group's total (sum of its ledger rows) is printed verbatim in the PDF.";
+  if (step === 1)
+    return "The group's total (sum of its ledger rows) is printed verbatim in the PDF.";
   if (step === 2)
     return "The total isn't printed, but every ledger row pays a distinct printed line item (subset billing).";
-  if (step === 3) return "No printed amount equals the group total — the PDF's own total is shown for comparison.";
+  if (step === 3)
+    return "No printed amount equals the group total — the PDF's own total is shown for comparison.";
   return "The amount could not be checked.";
 }
 
@@ -37,6 +39,25 @@ export function explainConfidence(v: FieldVerdict): string {
   if (v.confidence >= 0.9) return "high confidence";
   if (v.confidence >= 0.6) return "needs a light review";
   return "low confidence";
+}
+
+export function explainVerdict(field: Field, v: FieldVerdict): string {
+  if (v.verdict === "match") {
+    if (field === "invoice_no") return `Found in the PDF — ${explainInvoiceTier(v.detail)}.`;
+    if (field === "vendor")
+      return v.detail === "ocr-logo"
+        ? "Vendor name read from the logo/wordmark by OCR."
+        : v.detail === "ocr"
+          ? "Vendor name read from the scan by OCR."
+          : "Vendor name found in the PDF text.";
+    if (field === "date")
+      return v.detail === "month-only"
+        ? "Only month and year are printed — matched at month level."
+        : "The ledger date is printed in the PDF.";
+    return "The expected value is printed in the PDF.";
+  }
+  if (v.verdict === "mismatch") return `The PDF disagrees with the ledger: ${v.detail}.`;
+  return v.detail ? `Not confirmed — ${v.detail}.` : "Not confirmed in the PDF.";
 }
 
 export type DiffChar = { ch: string; kind: "same" | "changed" };
@@ -71,20 +92,4 @@ export function diffChars(a: string, b: string): { a: DiffChar[]; b: DiffChar[] 
   while (i < m) outA.push({ ch: a[i++], kind: "changed" });
   while (j < n) outB.push({ ch: b[j++], kind: "changed" });
   return { a: outA, b: outB };
-}
-
-export function explainVerdict(field: string, v: FieldVerdict): string {
-  if (v.verdict === "match") {
-    if (field === "invoice_no") return `Found in the PDF — ${explainInvoiceTier(v.detail)}.`;
-    if (field === "vendor")
-      return v.detail === "ocr-logo"
-        ? "Vendor name read from the logo/wordmark by OCR."
-        : "Vendor name found in the PDF text.";
-    if (field === "date") return v.detail === "month-only"
-      ? "Only month and year are printed — matched at month level."
-      : "The ledger date is printed in the PDF.";
-    return "The expected value is printed in the PDF.";
-  }
-  if (v.verdict === "mismatch") return `The PDF disagrees with the ledger: ${v.detail}.`;
-  return v.detail ? `Not confirmed — ${v.detail}.` : "Not confirmed in the PDF.";
 }

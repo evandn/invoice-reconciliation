@@ -43,32 +43,7 @@ def test_calibration_report(batch_out: Path) -> None:
     assert header == "field,band,verdict,count"
 
 
-def test_dataset_and_templates_from_server_decision(
-    batch_out: Path, corpus_zips: list[Path]
-) -> None:
-    from fastapi.testclient import TestClient
-
-    from invoice_recon.server import create_app
-
-    zip_path = next(p for p in corpus_zips if p.name.startswith("04172026"))
-    app = create_app(zip_paths=[zip_path], out_dir=batch_out, cache_dir=CACHE)
-    client = TestClient(app)
-
-    groups = client.get("/api/groups/04172026").json()
-    target = groups[0]
-    response = client.post(
-        "/api/decision",
-        json={
-            "group_id": target["group_id"],
-            "field": "date",
-            "action": "keep_excel",
-            "who": "evan",
-        },
-    )
-    assert response.status_code == 200
-
-    manifest = batch_out / "dataset" / "manifest.jsonl"
-    assert manifest.exists()
-    record = json.loads(manifest.read_text().splitlines()[-1])
-    assert record["gold"] is True
-    assert record["payee_code"] == target["payee_code"]
+# The server-decision → dataset test was removed with the decision endpoints:
+# the AP team confirmed the tool is visualization-only, so human corrections
+# (and the dataset/template hooks they fed) no longer flow through the API.
+# Template learning from the automatic tier is covered above.

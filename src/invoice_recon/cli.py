@@ -65,11 +65,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     serve = sub.add_parser(
         "serve",
-        help="review UI (Stage 7): serves the queue, split view, decisions, "
-        "and write-back locally",
+        help="review UI (visualization only): file list, spreadsheet, PDF "
+        "viewer; accepts zip/folder uploads and verifies them in the background",
     )
-    serve.add_argument("paths", nargs="+", type=Path)
-    serve.add_argument("--out", type=Path, required=True, help="outputs directory (from `run`)")
+    serve.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        default=[],
+        help="optional batch zips/directories to preload (uploads work without them)",
+    )
+    serve.add_argument("--out", type=Path, required=True, help="outputs directory")
+    serve.add_argument(
+        "--data", type=Path, default=None, help="uploaded sources dir (default: <out>/data)"
+    )
     serve.add_argument("--cache", type=Path, default=None)
     serve.add_argument("--port", type=int, default=8177)
     calibrate = sub.add_parser(
@@ -90,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     zips = _zip_paths(args.paths)
-    if not zips:
+    if not zips and args.command != "serve":
         print("no batch zips found", file=sys.stderr)
         return 2
 
@@ -115,7 +124,9 @@ def main(argv: list[str] | None = None) -> int:
 
         from .server import create_app
 
-        app = create_app(zip_paths=zips, out_dir=args.out, cache_dir=args.cache)
+        app = create_app(
+            zip_paths=zips, out_dir=args.out, data_dir=args.data, cache_dir=args.cache
+        )
         print(f"review UI: http://127.0.0.1:{args.port}/  (local only — zero egress)")
         uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
         return 0

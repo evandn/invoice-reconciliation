@@ -92,8 +92,8 @@ def test_t7_punct_collision_noted_low_severity(
     assert "26-1220" in notes[0].message
 
 
-# T8 — Suffix collision: `…186784.pdf`→`186784` (longest + prefix),
-# `…84.pdf`→`84`; no ambiguity error.
+# T8 — Suffix collision: `…186784.pdf`→`186784` (longest matched suffix wins),
+# `…84.pdf`→`84`; no ambiguity error, no Property consulted.
 
 
 def test_t8_suffix_collision_longest_wins(corpus_reports: list[PairingReport]) -> None:
@@ -104,27 +104,23 @@ def test_t8_suffix_collision_longest_wins(corpus_reports: list[PairingReport]) -
     assert _pdf_base(by_invoice["84"]) == "201404CoastLandscaping84.pdf"
 
 
-# T9 — Prefix demotion: all 19 prefix-mismatched pairings pair with a
-# low-severity warning.
+# T9 (revised) — pairing never consults the Property prefix: the 19 pairings
+# whose filename disagrees with every row property (e.g. `aficar2w…` vs
+# property `aficar3w`) pair silently, with no prefix warnings anywhere.
 
 
-def test_t9_exactly_19_prefix_mismatches_pair_with_warning(
-    corpus_reports: list[PairingReport],
-) -> None:
-    mismatched = [
-        (r.batch, g.invoice_no_raw)
-        for r in corpus_reports
-        for g in r.groups
-        if g.pdf is not None and not g.prefix_ok
-    ]
-    assert len(mismatched) == 19, mismatched
+def test_t9_prefix_never_consulted(corpus_reports: list[PairingReport]) -> None:
     advanco = next(
         g
         for r in corpus_reports
         for g in r.groups
         if g.pdf is not None and g.pdf.endswith("aficar2wAdvancoFire41811-1.pdf")
     )
-    assert not advanco.prefix_ok  # property is aficar3w — pairing survives
+    assert advanco.invoice_no_raw == "41811-1"
+    assert advanco.tier == "exact"
+    assert not any(
+        w.code == "prefix-mismatch" for r in corpus_reports for w in r.warnings
+    )
 
 
 # T10 — Grouping: split groups aggregate; duplicate-content rows stay distinct

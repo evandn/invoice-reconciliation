@@ -9,23 +9,31 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from typing import Callable, Literal
 
 from . import gazetteer
 from .extract import Extraction
 from .fields import AmountCandidate, Candidate, DateCandidate, FieldCandidates, Line
-from .invmatch import invoice_no_match
+from .invmatch import invoice_no_match, unicode_fold
 from .pairing import InvoiceGroup
 from .parsing import DateReading
 from .routing import RouteKind
-from .tokens import Bbox, Token
-from .vendor import SourceLine, match_vendor
+from .tokens import Bbox, Token, split_line_token
+from .vendor import SourceLine, SourceWord, match_vendor, scored_candidates
 
 Verdict = Literal["match", "mismatch", "unverified"]
 Triage = Literal["verified", "verified-mismatch", "couldnt-verify"]
 
-# Confidence by invoice-# tier depth (§8: format validity — deep tiers score low).
+# Confidence by invoice-# tier depth (§8: format validity — deep tiers score
+# lower). The boundary is representation vs content (user rule: a printed
+# value that *differs in content* from the ledger's always gets a human, no
+# assumptions): encoding/case/separator folds are the same characters in a
+# different dress and verify; tiers where characters are actually added or
+# missing (AP decorations `45545.`/`(2)`/`-N`, known prefixes, leading
+# zeros) sit below the verified band so the group lands in review with the
+# printed value and the tier shown.
 _TIER_CONFIDENCE = {
     "exact": 0.98,
     "unicode": 0.95,
@@ -37,11 +45,6 @@ _TIER_CONFIDENCE = {
     "prefix": 0.85,
     "leading-zero": 0.85,
 }
-# AP-decoration tiers sit below the verified band on a vendor's first
-# occurrence (light review); once a human approves one, the payee template
-# records the convention and they verify silently (§10 priors).
-_AP_DECORATION_TIERS = frozenset({"punct", "paren-n", "dash-n"})
-_TRUSTED_TIER_CONFIDENCE = 0.92
 
 VendorOcrFn = Callable[[], "tuple[Token, ...]"]
 """Lazy OCR of the letterhead region → tokens with text, confidence, bbox."""
@@ -60,16 +63,26 @@ def triage_of(core: tuple[FieldVerdict, ...]) -> Triage:
 
 
 @dataclass(frozen=True)
+class ExcelHit:
+    """One grounded place where the *Excel* value (or a near form of it)
+    appears in the PDF — dashed-highlighted so a reviewer can see where the
+    ledger entry likely came from (e.g. a mismatched ledger date printed as
+    the Due Date, or a row amount inside a line-item table)."""
+
+    page: int
+    bbox: Bbox
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class FieldVerdict:
     verdict: Verdict
     confidence: float
     detail: str = ""
     page: int | None = None
     bbox: Bbox | None = None  # where the PDF's own (assigned) value sits
-    # Where the *Excel* value appears in the PDF, when it does — e.g. a
-    # mismatched ledger date that turns out to be printed as the Due Date.
-    excel_page: int | None = None
-    excel_bbox: Bbox | None = None
+    text: str | None = None  # the raw PDF span behind bbox, exactly as printed
+    excel_hits: tuple[ExcelHit, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,7 +145,12 @@ def _verify_amount(
             detail = "group-total (credit memo)"
         return (
             FieldVerdict(
-                "match", confidence, detail, best.candidate.page, best.candidate.bbox
+                "match",
+                confidence,
+                detail,
+                best.candidate.page,
+                best.candidate.bbox,
+                text=best.candidate.text,
             ),
             1,
         )
@@ -145,7 +163,8 @@ def _verify_amount(
         return step2, 2
 
     # Step 3 — grounded printed total exists and differs ⇒ mismatch; else
-    # insufficient evidence.
+    # insufficient evidence. Either way, ground each ledger row amount that
+    # does print — dashed hints showing where the Excel values came from.
     printed = _assigned_total(cands)
     if printed is not None:
         return (
@@ -155,10 +174,41 @@ def _verify_amount(
                 f"printed total {printed.value} != group sum {expected}",
                 printed.candidate.page,
                 printed.candidate.bbox,
+                text=printed.candidate.text,
+                excel_hits=_row_amount_hits(group, cands),
             ),
             3,
         )
-    return FieldVerdict("unverified", 0.3, "no grounded total found"), 3
+    return (
+        FieldVerdict(
+            "unverified",
+            0.3,
+            "no grounded total found",
+            excel_hits=_row_amount_hits(group, cands),
+        ),
+        3,
+    )
+
+
+def _row_amount_hits(group: InvoiceGroup, cands: FieldCandidates) -> tuple[ExcelHit, ...]:
+    """Ground each ledger row amount where it prints (soft corroboration only
+    — absence is never a discrepancy, T16)."""
+    used: set[tuple[int, int, Bbox]] = set()
+    hits: list[ExcelHit] = []
+    for row in group.rows:
+        for cand in cands.amounts:
+            key = (cand.candidate.page, cand.candidate.line_index, cand.candidate.bbox)
+            if cand.value == row.amount and key not in used:
+                used.add(key)
+                hits.append(
+                    ExcelHit(
+                        cand.candidate.page,
+                        cand.candidate.bbox,
+                        f"ledger row amount {row.amount:,.2f} printed here",
+                    )
+                )
+                break
+    return tuple(hits)
 
 
 def _page_has_credit_markup(cands: FieldCandidates) -> bool:
@@ -233,12 +283,20 @@ def _subset_reconcile(
         f"pays {n} of {m} lines: {paid:,.2f} of {total_txt}",
         best.candidate.page,
         best.candidate.bbox,
+        text=printed_total.candidate.text if printed_total else best.candidate.text,
+        # Every matched line item is a place a ledger row amount prints.
+        excel_hits=tuple(
+            ExcelHit(
+                c.candidate.page,
+                c.candidate.bbox,
+                f"ledger row amount {c.value:,.2f} pays this line",
+            )
+            for c in matched
+        ),
     )
 
 
-def _verify_invoice_no(
-    group: InvoiceGroup, cands: FieldCandidates, deep_tier_trusted: bool = False
-) -> FieldVerdict:
+def _verify_invoice_no(group: InvoiceGroup, cands: FieldCandidates) -> FieldVerdict:
     tier_rank = {tier: rank for rank, tier in enumerate(_TIER_CONFIDENCE)}
     best: tuple[int, str, Candidate] | None = None
     for cand in cands.ids:
@@ -259,7 +317,10 @@ def _verify_invoice_no(
     if best is None:
         # Excel-blind fallback: surface what the PDF *does* print under an
         # invoice label, grounded, so the reviewer sees the disagreement
-        # (Smith Fire prints 10011099 where AP keyed 1011099 — §3.4).
+        # (Smith Fire prints 10011099 where AP keyed 1011099 — §3.4). Near
+        # forms of the ledger id (extension/truncation — never a match tier)
+        # ground as Excel hits so the reviewer sees where AP's id came from.
+        near = _ledger_id_hits(group.invoice_no_raw, cands)
         suggested = _assign_invoice_no(cands)
         if suggested is not None:
             return FieldVerdict(
@@ -268,13 +329,43 @@ def _verify_invoice_no(
                 f"ledger id not found; PDF prints {suggested.text!r} under an invoice label",
                 suggested.page,
                 suggested.bbox,
+                text=suggested.text,
+                excel_hits=near,
             )
-        return FieldVerdict("unverified", 0.3, "ledger id not found in PDF")
+        return FieldVerdict(
+            "unverified", 0.3, "ledger id not found in PDF", excel_hits=near
+        )
     _, tier, cand = best
     confidence = _TIER_CONFIDENCE[tier]
-    if deep_tier_trusted and tier in _AP_DECORATION_TIERS:
-        confidence = max(confidence, _TRUSTED_TIER_CONFIDENCE)
-    return FieldVerdict("match", confidence, tier, cand.page, cand.bbox)
+    return FieldVerdict("match", confidence, tier, cand.page, cand.bbox, text=cand.text)
+
+
+_SEP_STRIP_RE = re.compile(r"[\s\-_/.,;:#]+")
+
+
+def _ledger_id_hits(ledger_id: str, cands: FieldCandidates) -> tuple[ExcelHit, ...]:
+    """Grounded near-forms of the ledger id: one string contains the other
+    after folding (ledger `1032269` ⊂ printed `10322699`). Evidence for a
+    human, never a match (§3.4: extension/truncation is not a tier)."""
+    needle = _SEP_STRIP_RE.sub("", unicode_fold(ledger_id).casefold())
+    if len(needle) < 4:
+        return ()
+    hits: list[ExcelHit] = []
+    seen: set[tuple[int, Bbox]] = set()
+    for cand in cands.ids:
+        if " " in cand.text or gazetteer.BANK_ANTI.search(cand.context):
+            continue  # single tokens only — keeps the dashed box tight
+        hay = _SEP_STRIP_RE.sub("", unicode_fold(cand.text).casefold())
+        if len(hay) < 4 or hay == needle:
+            continue
+        if needle in hay or hay in needle:
+            key = (cand.page, cand.bbox)
+            if key not in seen:
+                seen.add(key)
+                hits.append(
+                    ExcelHit(cand.page, cand.bbox, f"near form of the ledger id: {cand.text!r}")
+                )
+    return tuple(hits[:5])
 
 
 def _assign_invoice_no(cands: FieldCandidates) -> Candidate | None:
@@ -342,6 +433,7 @@ def _verify_date(
                     "labeled" if labeled else "unlabeled",
                     cand.candidate.page,
                     cand.candidate.bbox,
+                    text=cand.candidate.text,
                 )
     # Month-level match — capped confidence (§4, T18) ⇒ light review band.
     for cand in usable:
@@ -349,14 +441,21 @@ def _verify_date(
             value = cand.readings[0].value
             if (value.year, value.month) == (excel.year, excel.month):
                 return FieldVerdict(
-                    "match", 0.75, "month-only", cand.candidate.page, cand.candidate.bbox
+                    "match",
+                    0.75,
+                    "month-only",
+                    cand.candidate.page,
+                    cand.candidate.bbox,
+                    text=cand.candidate.text,
                 )
 
     # No match: assign the invoice date Excel-blind — positive label first,
     # then co-location beneath the anchored invoice # (Rubicon, HGR).
     assigned = _assign_date(usable, invoice_bbox, invoice_page)
     if assigned is None:
-        return FieldVerdict("unverified", 0.3, "no invoice date found")
+        return FieldVerdict(
+            "unverified", 0.3, "no invoice date found", excel_hits=_excel_date_hits(excel, cands)
+        )
     if len(assigned.readings) > 1:
         return FieldVerdict(
             "unverified",
@@ -364,6 +463,7 @@ def _verify_date(
             "ambiguous reading — never auto-resolved",
             assigned.candidate.page,
             assigned.candidate.bbox,
+            text=assigned.candidate.text,
         )
     reading: DateReading = assigned.readings[0]
     if reading.month_only or reading.yearless:
@@ -371,32 +471,47 @@ def _verify_date(
             "unverified", 0.5,
             "month-only, different month" if reading.month_only else "yearless date",
             assigned.candidate.page, assigned.candidate.bbox,
+            text=assigned.candidate.text,
         )
     # The ledger's date often IS printed — just as a different field (Climatec
-    # keyed the Due Date). Ground it so the reviewer sees both sides.
-    excel_hit = next(
-        (
-            d
-            for d in cands.dates
-            if len(d.readings) == 1
-            and not d.readings[0].month_only
-            and not d.readings[0].yearless
-            and d.readings[0].value == excel
-        ),
-        None,
-    )
+    # keyed the Due Date). Ground every occurrence so the reviewer sees where
+    # the Excel value came from.
+    excel_hits = _excel_date_hits(excel, cands)
     detail = f"printed {reading.value.isoformat()} vs ledger {excel.isoformat()}"
-    if excel_hit is not None and excel_hit.candidate.context:
-        detail += f"; the ledger's date appears near '{excel_hit.candidate.context.strip()}'"
+    if excel_hits and excel_hits[0].note:
+        detail += f"; {excel_hits[0].note}"
     return FieldVerdict(
         "mismatch",
         0.9,
         detail,
         assigned.candidate.page,
         assigned.candidate.bbox,
-        excel_page=excel_hit.candidate.page if excel_hit else None,
-        excel_bbox=excel_hit.candidate.bbox if excel_hit else None,
+        text=assigned.candidate.text,
+        excel_hits=excel_hits,
     )
+
+
+def _excel_date_hits(excel: date, cands: FieldCandidates) -> tuple[ExcelHit, ...]:
+    """Every grounded printing of the ledger's exact date — anti-labeled
+    candidates included on purpose: 'the ledger holds the Due Date' is the
+    single most useful thing a reviewer can learn from a date mismatch."""
+    hits: list[ExcelHit] = []
+    seen: set[tuple[int, Bbox]] = set()
+    for d in cands.dates:
+        if (
+            len(d.readings) == 1
+            and not d.readings[0].month_only
+            and not d.readings[0].yearless
+            and d.readings[0].value == excel
+        ):
+            key = (d.candidate.page, d.candidate.bbox)
+            if key in seen:
+                continue
+            seen.add(key)
+            context = d.candidate.context.strip()
+            note = f"the ledger's date appears near '{context}'" if context else ""
+            hits.append(ExcelHit(d.candidate.page, d.candidate.bbox, note))
+    return tuple(hits[:5])
 
 
 def _assign_date(
@@ -425,6 +540,29 @@ def _assign_date(
     return None
 
 
+def source_lines_of(lines: list[Line]) -> list[SourceLine]:
+    """Native lines → positioned words, so vendor matches ground to exactly
+    the words that matched — never the whole printed line."""
+    return [
+        SourceLine(tuple(SourceWord(t.text, t.bbox) for t in line.tokens), line.page)
+        for line in lines
+    ]
+
+
+def ocr_source_lines(tokens: tuple[Token, ...]) -> list[SourceLine]:
+    """OCR line tokens → one SourceLine of word-apportioned boxes each."""
+    return [
+        SourceLine(
+            tuple(SourceWord(w.text, w.bbox) for w in split_line_token(t)), t.page
+        )
+        for t in tokens
+    ]
+
+
+def _overlaps(a: Bbox, b: Bbox) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
 def _verify_vendor(
     group: InvoiceGroup,
     aliases: frozenset[str],
@@ -433,12 +571,16 @@ def _verify_vendor(
 ) -> FieldVerdict:
     # Native search spans every page — vendor names print in footers and
     # remit-to blocks as often as letterheads (soft corroboration, §A.7).
-    native = match_vendor(
-        aliases,
-        [SourceLine(line.text, line.page, line.bbox) for line in cands.lines],
-    )
+    native = match_vendor(aliases, source_lines_of(cands.lines))
     if native is not None:
-        return FieldVerdict("match", native.score / 100, "native", native.page, native.bbox)
+        return FieldVerdict(
+            "match",
+            native.score / 100,
+            "native",
+            native.page,
+            native.bbox,
+            text=native.matched_text,
+        )
     # OCR the letterhead whenever native search fails: many vendors (ABM)
     # print a text-rich letterhead but their *name* only inside the graphic
     # logo, so a text-presence gate would wrongly skip them (§8
@@ -446,26 +588,37 @@ def _verify_vendor(
     # paid once per PDF, ever.
     if vendor_ocr is not None:
         tokens = vendor_ocr()
-        ocr_match = match_vendor(
-            aliases, [SourceLine(t.text, t.page, t.bbox) for t in tokens]
-        )
+        ocr_match = match_vendor(aliases, ocr_source_lines(tokens))
         if ocr_match is not None:
             conf = max(
-                (t.conf or 0.0 for t in tokens if t.text == ocr_match.line_text),
-                default=0.0,
+                (
+                    t.conf or 0.0
+                    for t in tokens
+                    if ocr_match.bbox is not None
+                    and t.page == ocr_match.page
+                    and _overlaps(t.bbox, ocr_match.bbox)
+                ),
+                default=ocr_match.score / 100,
             )
-            return FieldVerdict("match", conf, "ocr-logo", ocr_match.page, ocr_match.bbox)
-    # Suggest the likeliest company-name line so the reviewer can confirm the
-    # alias in one click (feeds the §10 template — the cold-start loop).
+            return FieldVerdict(
+                "match",
+                min(conf, ocr_match.score / 100),
+                "ocr-logo",
+                ocr_match.page,
+                ocr_match.bbox,
+                text=ocr_match.matched_text,
+            )
+    # Suggest the likeliest company-name line so the reviewer sees the
+    # probable printed vendor at a glance (soft flag — never blocks).
     suggestion = _suggest_vendor_line(cands)
     if suggestion is not None:
         return FieldVerdict(
             "unverified",
             0.4,
-            f"vendor string not found; PDF prints {suggestion.text.strip()!r} in the "
-            "letterhead — Use PDF to confirm it as an alias",
+            f"vendor string not found; PDF prints {suggestion.text.strip()!r} in the letterhead",
             suggestion.page,
             suggestion.bbox,
+            text=suggestion.text.strip(),
         )
     return FieldVerdict("unverified", 0.4, "vendor string not found — soft flag")
 
@@ -503,12 +656,11 @@ def verify_group(
     extraction: Extraction,
     aliases: frozenset[str],
     vendor_ocr: VendorOcrFn | None = None,
-    deep_tier_trusted: bool = False,
 ) -> GroupResult:
     cands = FieldCandidates(extraction)
 
     amount, ladder_step = _verify_amount(group, cands)
-    invoice_no = _verify_invoice_no(group, cands, deep_tier_trusted)
+    invoice_no = _verify_invoice_no(group, cands)
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     vendor = _verify_vendor(group, aliases, cands, vendor_ocr)
 
@@ -530,5 +682,23 @@ def verify_group(
             "grounded": {k: v.bbox is not None for k, v in verdicts.items()},
             "tiers": {"invoice_no": invoice_no.detail},
             "junk_markers": extraction.junk_markers,
+            "vendor_candidates": vendor_candidates(aliases, cands),
         },
     )
+
+
+def vendor_candidates(
+    aliases: frozenset[str], cands: FieldCandidates
+) -> list[dict[str, object]]:
+    """Top vendor windows by score, threshold or not — the explanation panel
+    shows the reviewer exactly what the matcher saw and how close it came."""
+    return [
+        {
+            "text": m.matched_text,
+            "score": round(m.score, 1),
+            "method": m.method,
+            "page": m.page,
+            "bbox": list(m.bbox) if m.bbox else None,
+        }
+        for m in scored_candidates(aliases, source_lines_of(cands.lines))
+    ]

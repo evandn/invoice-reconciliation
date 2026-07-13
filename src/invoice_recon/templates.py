@@ -8,6 +8,7 @@ every update bumps ``version`` and stamps ``last_updated``.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 from dataclasses import dataclass, field
@@ -21,11 +22,8 @@ from .vendor import alias_variants
 class VendorTemplate:
     payee_code: str
     vendor_ledger_names: list[str] = field(default_factory=list)
-    aliases: list[str] = field(default_factory=list)  # human-confirmed PDF strings
+    aliases: list[str] = field(default_factory=list)  # confirmed PDF strings
     subset_billing: bool = False
-    # Human approved an AP-decoration invoice-# tier (trailing punct, (N),
-    # -N) for this code — subsequent deep-tier matches verify silently.
-    accepts_deep_id_tiers: bool = False
     invoices_seen: int = 0
     last_updated: str = ""
     version: int = 0
@@ -43,7 +41,10 @@ class TemplateStore:
         if not path.exists():
             return VendorTemplate(payee_code=payee_code.strip())
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return VendorTemplate(**raw)
+        # Ignore fields this version no longer knows — templates on disk may
+        # predate a schema change (e.g. the retired deep-tier confirm flag).
+        known = {f.name for f in dataclasses.fields(VendorTemplate)}
+        return VendorTemplate(**{k: v for k, v in raw.items() if k in known})
 
     def _save(self, template: VendorTemplate) -> None:
         template.version += 1
@@ -74,13 +75,6 @@ class TemplateStore:
         if printed_name not in template.aliases:
             template.aliases.append(printed_name)
         self._save(template)
-
-    def confirm_deep_id_tier(self, payee_code: str) -> None:
-        """A human approved an AP-decoration invoice-# match for this code."""
-        template = self.load(payee_code)
-        if not template.accepts_deep_id_tiers:
-            template.accepts_deep_id_tiers = True
-            self._save(template)
 
     def aliases_for(self, payee_code: str) -> frozenset[str]:
         template = self.load(payee_code)

@@ -54,13 +54,15 @@ def corpus_results(
     from invoice_recon.extract import extract_native
     from invoice_recon.pairing import build_groups
     from invoice_recon.render import RenderCache
-    from invoice_recon.vendor import alias_variants
+    from invoice_recon.vendor import alias_variants, unique_lead_aliases
     from invoice_recon.verify import verify_group
 
     aliases: dict[str, set[str]] = {}
     for led in corpus_ledgers.values():
         for row in led.rows:
             aliases.setdefault(row.payee_code, set()).update(alias_variants(row.vendor))
+    for code, extras in unique_lead_aliases(aliases).items():
+        aliases[code] |= extras
 
     from invoice_recon.ocrcache import OcrCache
 

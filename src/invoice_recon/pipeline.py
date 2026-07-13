@@ -18,7 +18,6 @@ from typing import Any
 from .artifacts import ArtifactStore
 from .dupstore import DuplicateStore
 from .extract import extract_native, pdf_sha256
-from .fields import FieldCandidates
 from .ledger import load_folder_ledger
 from .ocrcache import OcrCache, OcrReader
 from .pairing import build_groups, pair_folder
@@ -28,7 +27,7 @@ from .routing import classify_pdf
 from .scanverify import verify_scanned_group
 from .templates import TemplateStore
 from .tokens import Token
-from .vendor import alias_variants
+from .vendor import alias_variants, unique_lead_aliases
 from .verify import GroupResult, verify_group
 from .zipwalk import scan_batch
 
@@ -65,6 +64,83 @@ class RunSummary:
     mismatched_groups: list[str] = field(default_factory=list)
 
 
+def build_alias_registry(ledgers: "list[Any]") -> dict[str, frozenset[str]]:
+    """Per-payee alias sets from every ledger row, plus standalone wordmark
+    leads where the lead token is unique to one code (RUBICON, ABM — §A.5)."""
+    aliases: dict[str, set[str]] = {}
+    for ledger in ledgers:
+        for row in ledger.rows:
+            aliases.setdefault(row.payee_code, set()).update(alias_variants(row.vendor))
+    for code, extras in unique_lead_aliases(aliases).items():
+        aliases[code] |= extras
+    return {code: frozenset(values) for code, values in aliases.items()}
+
+
+def ensure_supplemental_ocr(
+    pdf_bytes: bytes,
+    sha: str,
+    render_cache: RenderCache,
+    ocr_cache: OcrCache,
+    reader: "OcrReader | _LazyReader",
+) -> None:
+    """Precompute full-page OCR of every page (ADR 0016), so the viewer's
+    supplemental text layer — logos, images with text, handwriting, scans —
+    is instant. Runs once per (pdf, page): a page whose tokens are already
+    cached skips even the render. Called by the review server's background
+    jobs (the only surface with a viewer); the headless CLI run stays lean."""
+    import pymupdf
+
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:  # type: ignore[no-untyped-call]
+        page_count = doc.page_count
+    for page in range(1, page_count + 1):
+        if ocr_cache.cached(sha=sha, page=page, source=reader.source):
+            continue
+        png = render_cache.page_png(pdf_bytes, sha, page)
+        ocr_cache.read_page(reader, png, sha=sha, page=page)
+
+
+def verify_paired_group(
+    *,
+    batch: str,
+    entity: str,
+    pdf_member: str,
+    invoice_no_raw: str,
+    group: Any,
+    pdf_bytes: bytes,
+    sha: str,
+    aliases: frozenset[str],
+    templates: TemplateStore,
+    render_cache: RenderCache,
+    ocr_cache: OcrCache,
+    readers: tuple[Any, Any],
+) -> GroupResult:
+    """Route one paired group through the digital or scan verification path —
+    the single entry point shared by the CLI run and the review server."""
+    gid = f"{batch}/{entity}/{invoice_no_raw}"
+    payee_aliases = aliases | templates.aliases_for(group.payee_code)
+    route = classify_pdf(pdf_bytes)
+    if route.route == "digital":
+        return verify_group(
+            group_id=gid,
+            group=group,
+            pdf=pdf_member,
+            extraction=extract_native(pdf_bytes),
+            aliases=payee_aliases,
+            vendor_ocr=_vendor_ocr_fn(pdf_bytes, sha, render_cache, ocr_cache, readers[0]),
+        )
+    return verify_scanned_group(
+        group_id=gid,
+        group=group,
+        pdf=pdf_member,
+        pdf_bytes=pdf_bytes,
+        route=route,
+        aliases=payee_aliases,
+        render_cache=render_cache,
+        ocr_cache=ocr_cache,
+        readers=readers,
+    )
+
+
 def run_headless(
     zip_paths: list[Path], out_dir: Path, cache_dir: Path | None = None
 ) -> RunSummary:
@@ -85,10 +161,7 @@ def run_headless(
         for batch in batches
         for folder in batch.folders
     }
-    aliases: dict[str, set[str]] = {}
-    for ledger in ledgers.values():
-        for row in ledger.rows:
-            aliases.setdefault(row.payee_code, set()).update(alias_variants(row.vendor))
+    aliases = build_alias_registry(list(ledgers.values()))
 
     (out_dir / "report").mkdir(parents=True, exist_ok=True)
     for batch in batches:
@@ -129,40 +202,23 @@ def run_headless(
                         rows.append(_report_row_from_raw(cached))
                         _count_triage(summary, str(cached["triage"]), str(cached["group_id"]))
                         continue
-                    gid = f"{report.batch}/{report.entity}/{pairing.invoice_no_raw}"
                     group = groups[pairing.invoice_no_raw]
                     # Template knowledge enters as priors, never overrides
                     # (§10): extra aliases and the deep-tier convention.
-                    template = templates.load(group.payee_code)
-                    payee_aliases = frozenset(aliases[group.payee_code]) | templates.aliases_for(
-                        group.payee_code
+                    result = verify_paired_group(
+                        batch=report.batch,
+                        entity=report.entity,
+                        pdf_member=pairing.pdf,
+                        invoice_no_raw=pairing.invoice_no_raw,
+                        group=group,
+                        pdf_bytes=pdf_bytes,
+                        sha=sha,
+                        aliases=aliases[group.payee_code],
+                        templates=templates,
+                        render_cache=render_cache,
+                        ocr_cache=ocr_cache,
+                        readers=readers,
                     )
-                    route = classify_pdf(pdf_bytes)
-                    if route.route == "digital":
-                        result = verify_group(
-                            group_id=gid,
-                            group=group,
-                            pdf=pairing.pdf,
-                            extraction=extract_native(pdf_bytes),
-                            aliases=payee_aliases,
-                            vendor_ocr=_vendor_ocr_fn(
-                                pdf_bytes, sha, render_cache, ocr_cache, readers[0]
-                            ),
-                            deep_tier_trusted=template.accepts_deep_id_tiers,
-                        )
-                    else:
-                        result = verify_scanned_group(
-                            group_id=gid,
-                            group=group,
-                            pdf=pairing.pdf,
-                            pdf_bytes=pdf_bytes,
-                            route=route,
-                            aliases=payee_aliases,
-                            render_cache=render_cache,
-                            ocr_cache=ocr_cache,
-                            readers=readers,
-                            deep_tier_trusted=template.accepts_deep_id_tiers,
-                        )
                     artifacts.save_result(report.batch, report.entity, sha, result)
                     if result.triage == "verified":
                         templates.record_verified(

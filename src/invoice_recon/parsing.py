@@ -35,7 +35,12 @@ _NUMERIC_DATE_RE = re.compile(r"^(\d{1,4})([/-])(\d{1,2})(?:\2(\d{2,4}))?$")
 _MONTH_D_Y_RE = re.compile(
     rf"^({_MONTH_ALT})\.?\s+(\d{{1,2}}),?\s+(\d{{4}})$", re.IGNORECASE
 )
-_D_MON_Y_RE = re.compile(rf"^(\d{{1,2}})-({_MONTH_ALT})-(\d{{4}})$", re.IGNORECASE)
+# Hyphenated (`24-Jun-2026`, Collins) and spaced (`31 Mar 2026`) both occur;
+# a spaced form that only month-parses would wrongly cap a real full-date
+# match at month level.
+_D_MON_Y_RE = re.compile(
+    rf"^(\d{{1,2}})(?:-|\s+)({_MONTH_ALT})\.?(?:-|,?\s+)(\d{{4}})$", re.IGNORECASE
+)
 _MONTH_Y_RE = re.compile(rf"^({_MONTH_ALT})\.?\s+(\d{{4}})$", re.IGNORECASE)
 
 _ZIP4_RE = re.compile(r"^\d{5}-\d{4}$")

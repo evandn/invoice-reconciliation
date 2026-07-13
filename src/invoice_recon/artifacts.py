@@ -16,8 +16,17 @@ from .verify import GroupResult
 # of resuming (v2: grounded vendor matches + suggested invoice ids; v3:
 # Excel-value locations on date mismatches, letterhead OCR whenever native
 # vendor search fails; v4: apostrophe/paren-fold + wrapped-line vendor
-# matching, letter-spaced dates, vendor-line suggestions, deep-tier trust).
-ARTIFACT_VERSION = 4
+# matching, letter-spaced dates, vendor-line suggestions, deep-tier trust;
+# v5: token-window vendor matching with tight boxes, raw `text` per verdict,
+# generalized `excel_hits`, vendor candidates in evidence; v6: geometric
+# wrapped-name joins — stacked logo words pair even when another column's
+# line interleaves in reading order; v7: spaced `D Mon YYYY` dates parse
+# fully, AP-decoration id tiers trusted at the verified band; v8: '&'/'and'
+# unified and per-dba-part paren-stripped alias variants — Preferred
+# Plumbing's logo matches its '(Modesto)'-tagged ledger string; v9:
+# content-differing id tiers back below the band — a printed value that
+# differs in content always gets a human, no assumptions).
+ARTIFACT_VERSION = 9
 
 
 class ArtifactStore:

@@ -9,6 +9,7 @@ auto-resolved (§4 Stage 5, §5.4).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 from .extract import Extraction, PageExtraction, pdf_sha256
@@ -18,7 +19,7 @@ from .ocrcache import OcrCache, OcrReader
 from .pairing import InvoiceGroup
 from .render import RenderCache
 from .routing import Route
-from .tokens import Bbox, Token
+from .tokens import Bbox, Token, split_line_token
 from .vendor import match_vendor
 from .verify import (
     FieldVerdict,
@@ -26,42 +27,12 @@ from .verify import (
     _verify_amount,
     _verify_date,
     _verify_invoice_no,
+    source_lines_of,
     triage_of,
+    vendor_candidates,
 )
 
 _SINGLE_SOURCE_CAP = 0.85  # §8: one-source-only ⇒ usable, lower support
-
-
-def split_line_token(token: Token) -> list[Token]:
-    """OCR line tokens ('WSF782848 04/22/2026 770.00') become word tokens with
-    boxes apportioned by character position, so n-gram candidates work."""
-    words = token.text.split()
-    if len(words) <= 1:
-        return [token]
-    x0, y0, x1, y1 = token.bbox
-    width = x1 - x0
-    total = len(token.text)
-    out: list[Token] = []
-    cursor = 0
-    for word in words:
-        start = token.text.index(word, cursor)
-        end = start + len(word)
-        cursor = end
-        out.append(
-            Token(
-                text=word,
-                page=token.page,
-                bbox=(
-                    x0 + round(width * start / total),
-                    y0,
-                    x0 + round(width * end / total),
-                    y1,
-                ),
-                source=token.source,
-                conf=token.conf,
-            )
-        )
-    return out
 
 
 def ocr_extraction(
@@ -139,9 +110,7 @@ def _corroborate(
         confidence = min(0.999, ocr_conf) if ocr_conf else verdict.confidence
     else:
         confidence = min(verdict.confidence, ocr_conf or _SINGLE_SOURCE_CAP, _SINGLE_SOURCE_CAP)
-    return FieldVerdict(
-        verdict.verdict, confidence, verdict.detail, verdict.page, verdict.bbox
-    )
+    return replace(verdict, confidence=confidence)
 
 
 def _locate_portions(
@@ -174,7 +143,6 @@ def verify_scanned_group(
     render_cache: RenderCache,
     ocr_cache: OcrCache,
     readers: tuple[OcrReader, OcrReader],
-    deep_tier_trusted: bool = False,
 ) -> GroupResult:
     primary_reader, second_reader = readers
     sha = pdf_sha256(pdf_bytes)
@@ -184,7 +152,7 @@ def verify_scanned_group(
     cands = FieldCandidates(primary)
     amount, ladder_step = _verify_amount(group, cands)
     amount = _corroborate(amount, f"{group.expected_total:.2f}", primary, second)
-    invoice_no = _verify_invoice_no(group, cands, deep_tier_trusted)
+    invoice_no = _verify_invoice_no(group, cands)
     invoice_no = _corroborate(invoice_no, group.invoice_no_raw, primary, second)
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     if date.verdict == "mismatch":
@@ -195,21 +163,20 @@ def verify_scanned_group(
         second_inv = _verify_invoice_no(group, second_cands)
         second_date = _verify_date(group, second_cands, second_inv.bbox, second_inv.page)
         if not (second_date.verdict == "mismatch" and second_date.detail == date.detail):
-            date = FieldVerdict(
-                "mismatch",
-                min(date.confidence, _SINGLE_SOURCE_CAP),
-                date.detail + " — single OCR source, needs human glyph check",
-                date.page,
-                date.bbox,
+            date = replace(
+                date,
+                confidence=min(date.confidence, _SINGLE_SOURCE_CAP),
+                detail=date.detail + " — single OCR source, needs human glyph check",
             )
-    from .vendor import SourceLine
-
-    vendor_match = match_vendor(
-        aliases, [SourceLine(line.text, line.page, line.bbox) for line in cands.lines]
-    )
+    vendor_match = match_vendor(aliases, source_lines_of(cands.lines))
     vendor = (
         FieldVerdict(
-            "match", vendor_match.score / 100, "ocr", vendor_match.page, vendor_match.bbox
+            "match",
+            vendor_match.score / 100,
+            "ocr",
+            vendor_match.page,
+            vendor_match.bbox,
+            text=vendor_match.matched_text,
         )
         if vendor_match is not None
         else FieldVerdict("unverified", 0.4, "vendor string not found — soft flag")
@@ -236,5 +203,6 @@ def verify_scanned_group(
                 "invoice_no": invoice_no.confidence > _SINGLE_SOURCE_CAP,
             },
             "grounded": {k: v.bbox is not None for k, v in verdicts.items()},
+            "vendor_candidates": vendor_candidates(aliases, cands),
         },
     )

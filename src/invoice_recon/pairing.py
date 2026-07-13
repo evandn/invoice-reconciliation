@@ -2,8 +2,12 @@
 
 Pairing is a tiered filename-suffix match, **exact first** on raw strings:
 pre-normalizing punctuation would make the Olsen ``26-1220``/``26-1220.`` pair
-ambiguous (spec §3.4). The ``Property`` prefix is corroboration/tie-break only —
-19 legitimate pairings fail it. Ambiguity hard-fails to the report; never guess.
+ambiguous (spec §3.4). The ``Invoice #`` suffix alone identifies the PDF: the
+``Property`` prefix is never consulted — two distinct ids that both suffix one
+stem necessarily differ in length, so longest-match already breaks every
+possible collision, and 19 correct corpus pairings would fail a prefix check
+(``aficar2w…`` vs property ``aficar3w``). Residual ambiguity (identical ids
+after the punct strip) hard-fails to the report; never guess.
 """
 
 from __future__ import annotations
@@ -84,7 +88,6 @@ class GroupPairing:
     rows: tuple[RowRef, ...]
     pdf: str | None  # full zip member name
     tier: Tier
-    prefix_ok: bool
     expected_total: Decimal
     homogeneity_ok: bool
 
@@ -129,26 +132,14 @@ def _pdf_stem(member_name: str) -> str:
     return base[: -len(".pdf")]  # extension already known case-insensitively
 
 
-def _prefix_ok(stem: str, group: InvoiceGroup) -> bool:
-    stem_cf = stem.casefold()
-    return any(p and stem_cf.startswith(p.casefold()) for p in group.properties)
-
-
-def _resolve(
-    stem: str,
-    candidates: list[tuple[str, str]],  # (invoice id, matched suffix)
-    groups: dict[str, InvoiceGroup],
-) -> str | None:
-    """Collision rule (§4 Stage 0.4): longest match first, then the
-    Property-prefix tie-break. None ⇒ still ambiguous — caller hard-fails."""
+def _resolve(candidates: list[tuple[str, str]]) -> str | None:
+    """Collision rule (§4 Stage 0.4): the longest matched suffix wins
+    (``186784`` beats ``84``). Distinct ids sharing one matched length can
+    only arise from the punct strip (``45545.``/``45545,``) — that residue is
+    genuinely ambiguous. None ⇒ caller hard-fails; never guess."""
     longest = max(len(suffix) for _, suffix in candidates)
     finalists = [gid for gid, suffix in candidates if len(suffix) == longest]
-    if len(finalists) == 1:
-        return finalists[0]
-    corroborated = [gid for gid in finalists if _prefix_ok(stem, groups[gid])]
-    if len(corroborated) == 1:
-        return corroborated[0]
-    return None
+    return finalists[0] if len(finalists) == 1 else None
 
 
 def _match_pdf(
@@ -160,8 +151,8 @@ def _match_pdf(
     # pre-normalize here (Olsen dot pair, §5.4).
     exact = [(gid, gid) for gid in groups if stem_cf.endswith(gid.casefold())]
     if exact:
-        chosen = _resolve(stem, exact, groups)
-        return (chosen, "exact", [g for g, _ in exact]) if chosen else (None, "exact", [g for g, _ in exact])
+        chosen = _resolve(exact)
+        return chosen, "exact", [g for g, _ in exact]
     # Tier 2 — punct: strip trailing punctuation from the ledger id only.
     punct = [
         (gid, stripped)
@@ -171,8 +162,8 @@ def _match_pdf(
         and stem_cf.endswith(stripped.casefold())
     ]
     if punct:
-        chosen = _resolve(stem, punct, groups)
-        return (chosen, "punct", [g for g, _ in punct]) if chosen else (None, "punct", [g for g, _ in punct])
+        chosen = _resolve(punct)
+        return chosen, "punct", [g for g, _ in punct]
     return None, "none", []
 
 
@@ -217,7 +208,7 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
         elif finalists:
             hard_failures.append(
                 f"ambiguous pairing for {pdf}: suffix matches {sorted(finalists)} "
-                "and the Property prefix cannot break the tie"
+                "with equal length — a human must resolve"
             )
         else:
             orphan_pdfs.append(pdf)
@@ -236,18 +227,8 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
             )
         paired_pdf: str | None = None
         tier: Tier = "none"
-        prefix_ok = True
         if len(matches) == 1:
             paired_pdf, tier = matches[0]
-            prefix_ok = _prefix_ok(_pdf_stem(paired_pdf), group)
-            if not prefix_ok:
-                warnings.append(
-                    StructureWarning(
-                        "prefix-mismatch",
-                        f"{paired_pdf} pairs to {gid!r} on a unique suffix but no row "
-                        f"property prefixes the filename (corroboration only — low severity)",
-                    )
-                )
         elif not matches:  # multi-match is already a hard failure, not an orphan
             orphan_groups.append(gid)
         pairings.append(
@@ -257,7 +238,6 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
                 rows=tuple(RowRef(r.workbook, r.row_idx) for r in group.rows),
                 pdf=paired_pdf,
                 tier=tier,
-                prefix_ok=prefix_ok,
                 expected_total=group.expected_total,
                 homogeneity_ok=group.homogeneity_ok,
             )
@@ -287,7 +267,6 @@ def report_to_dict(report: PairingReport) -> dict[str, Any]:
                 "rows": [{"workbook": r.workbook, "row_idx": r.row_idx} for r in g.rows],
                 "pdf": g.pdf,
                 "tier": g.tier,
-                "prefix_ok": g.prefix_ok,
                 "expected_total": str(g.expected_total),
                 "homogeneity_ok": g.homogeneity_ok,
             }

@@ -1,13 +1,44 @@
-// Typed client for the review API (spec §2 contracts, JSON-shaped).
+// Typed client for the visualization-only review API.
 
-export interface BatchSummary {
+export type Bbox = [number, number, number, number]; // 0–1000 page-normalized
+export type Field = "date" | "vendor" | "invoice_no" | "amount";
+// Column order everywhere (sheet, keyboard 1–4, legend).
+export const FIELDS: Field[] = ["invoice_no", "date", "amount", "vendor"];
+
+export interface JobStatus {
+  state: "queued" | "processing" | "done" | "error";
+  done: number;
+  total: number;
+  blocked_folders?: number;
+  error?: string | null;
+}
+
+export interface StateCounts {
+  match: number; // triage verified AND vendor matched
+  review: number; // anything a human should look at
+}
+
+export interface SourceFolder {
+  entity: string;
+  folder: string;
+  pdfs: number;
+  workbooks: number;
+  counts: StateCounts | null;
+}
+
+export interface Source {
+  name: string;
   batch: string;
-  entities: string[];
-  groups: number;
-  verified: number;
-  verified_mismatch: number;
-  couldnt_verify: number;
+  deletable: boolean; // uploaded through the app (CLI-preloaded zips are not)
+  status: JobStatus;
   warnings: string[];
+  folders: SourceFolder[];
+}
+
+export interface ExcelHit {
+  page: number;
+  bbox: Bbox;
+  note: string;
 }
 
 export interface FieldVerdict {
@@ -15,126 +46,130 @@ export interface FieldVerdict {
   confidence: number;
   detail: string;
   page: number | null;
-  bbox: [number, number, number, number] | null;
-  excel_page?: number | null;
-  excel_bbox?: [number, number, number, number] | null;
+  bbox: Bbox | null;
+  text: string | null;
+  excel_hits: ExcelHit[];
 }
 
-export interface PdfToken {
+export interface VendorCandidate {
   text: string;
-  page: number;
-  bbox: [number, number, number, number];
+  score: number;
+  method: string;
+  page: number | null;
+  bbox: Bbox | null;
 }
 
 export interface GroupResult {
-  group_id: string;
-  invoice_no_raw: string;
-  payee_code: string;
-  vendor: string;
-  pdf: string;
   route: "digital" | "scan" | "garbled";
-  expected_total: string;
-  verdicts: Record<string, FieldVerdict>;
-  amount_ladder_step: number | null;
   triage: "verified" | "verified-mismatch" | "couldnt-verify";
-  evidence: Record<string, unknown>;
+  ladder_step: number | null;
+  verdicts: Record<Field, FieldVerdict>;
+  evidence: {
+    grounded?: Record<string, boolean>;
+    junk_markers?: boolean;
+    readers_agree?: Record<string, boolean>;
+    vendor_candidates?: VendorCandidate[];
+    portions?: [string, Bbox | null][];
+  };
 }
 
-export interface LedgerRow {
+export interface LedgerRowPayload {
   workbook: string;
   row_idx: number;
-  invoice_no_raw: string;
+  invoice_no: string;
   amount: string;
   invoice_date: string;
   vendor: string;
   payee_code: string;
   property: string;
   expense_account: string | null;
-  city: string;
-  st: string | null;
-  location: string | null;
 }
 
-export interface GroupPairing {
-  invoice_no_raw: string;
+export interface GroupRow {
+  group_id: string;
+  invoice_no: string;
   payee_code: string;
-  rows: { workbook: string; row_idx: number }[];
   pdf: string | null;
+  pdf_name: string | null;
   tier: "exact" | "punct" | "none";
-  prefix_ok: boolean;
-  expected_total: string;
-  homogeneity_ok: boolean;
+  excel: { date: string; vendor: string; invoice_no: string; amount: string };
+  rows: LedgerRowPayload[];
+  result: GroupResult | null;
 }
 
-export interface FolderPreflight {
+export interface FolderPayload {
   batch: string;
   entity: string;
-  groups: GroupPairing[];
-  orphan_pdfs: string[];
-  orphan_groups: string[];
-  checksum: { workbook: string; ok: boolean; expected: string; cached: string }[];
-  warnings: { code: string; message: string }[];
-  hard_failures: string[];
-  blocking: boolean;
+  folder: string;
+  preflight: {
+    checksums: { workbook: string; ok: boolean; expected: string; cached: string }[];
+    orphan_pdfs: string[];
+    orphan_groups: string[];
+    hard_failures: string[];
+    warnings: { code: string; message: string }[];
+    blocking: boolean;
+  };
+  groups: GroupRow[];
 }
 
-export interface Decision {
-  group_id: string;
-  field: string;
-  action: string;
-  new_value: string | null;
-  who: string;
-  ts: string;
+export interface PdfToken {
+  text: string;
+  page: number;
+  bbox: Bbox;
+  source: string;
+  conf: number | null;
+}
+
+export type PageKind = "text" | "image" | "garbled";
+
+export interface TokensPayload {
+  pages: { page: number; kind: PageKind }[];
+  tokens: PdfToken[]; // one token per OCR LINE — words joined by single spaces
+}
+
+export interface RegionRead {
+  native: { text: string };
+  engines: { engine: string; text: string; conf: number | null }[];
+}
+
+export interface UploadResult {
+  added: { name: string; batch: string }[];
+  errors: string[];
 }
 
 async function get<T>(url: string): Promise<T> {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
   return (await response.json()) as T;
 }
 
-async function post<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${await response.text()}`);
-  return (await response.json()) as T;
-}
+const q = encodeURIComponent;
 
 export const api = {
-  batches: () => get<BatchSummary[]>("/api/batches"),
-  preflight: (batch: string) =>
-    get<{ batch: string; folders: FolderPreflight[] }>(`/api/preflight/${batch}`),
-  groups: (batch: string) => get<GroupResult[]>(`/api/groups/${batch}`),
-  rows: (batch: string, entity: string) =>
-    get<LedgerRow[]>(`/api/rows/${batch}/${entity}`),
-  decisions: () => get<Decision[]>("/api/decisions"),
-  decide: (body: {
-    group_id: string;
-    field: string;
-    action: string;
-    new_value?: string;
-    who: string;
-  }) => post<{ ok: boolean }>("/api/decision", body),
-  bulkPreview: (batch: string, triage: string) =>
-    get<{ count: number; total: string }>(
-      `/api/bulk-approve/${batch}?triage=${encodeURIComponent(triage)}`,
-    ),
-  bulkApprove: (batch: string, triage: string, who: string) =>
-    post<{ approved: number; total: string }>("/api/bulk-approve", { batch, triage, who }),
-  exportCorrected: (who: string) =>
-    post<{ workbooks: { workbook: string; path: string; corrections: number }[] }>(
-      "/api/export",
-      { who },
+  sources: () => get<{ sources: Source[] }>("/api/sources").then((r) => r.sources),
+  folder: (batch: string, entity: string) =>
+    get<FolderPayload>(`/api/folder/${q(batch)}/${q(entity)}`),
+  tokens: (batch: string, member: string) =>
+    get<TokensPayload>(`/api/tokens?batch=${q(batch)}&member=${q(member)}`),
+  regionRead: (batch: string, member: string, page: number, bbox: Bbox) =>
+    get<RegionRead>(
+      `/api/region-read?batch=${q(batch)}&member=${q(member)}&page=${page}` +
+        `&x0=${bbox[0]}&y0=${bbox[1]}&x1=${bbox[2]}&y1=${bbox[3]}`,
     ),
   pdfUrl: (batch: string, member: string) =>
-    `/api/pdf?batch=${encodeURIComponent(batch)}&member=${encodeURIComponent(member)}`,
-  tokens: (batch: string, member: string) =>
-    get<PdfToken[]>(
-      `/api/tokens?batch=${encodeURIComponent(batch)}&member=${encodeURIComponent(member)}`,
-    ),
+    `/api/pdf?batch=${q(batch)}&member=${q(member)}`,
+  deleteSource: async (name: string): Promise<void> => {
+    const response = await fetch(`/api/sources/${q(name)}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+  },
+  upload: async (entries: { file: File; path: string }[]): Promise<UploadResult> => {
+    const form = new FormData();
+    for (const { file } of entries) form.append("files", file);
+    form.append("paths", JSON.stringify(entries.map((e) => e.path)));
+    const response = await fetch("/api/upload", { method: "POST", body: form });
+    if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+    return (await response.json()) as UploadResult;
+  },
 };
 
 export function money(value: string): string {
@@ -143,5 +178,52 @@ export function money(value: string): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return n < 0 ? `(${abs})` : abs; // credit memos render with parentheses (§4 Stage 7)
+  return n < 0 ? `(${abs})` : abs; // credit memos render with parentheses
+}
+
+/** Field display names and their consistent highlight colors (viewer + sheet). */
+export const FIELD_META: Record<Field, { label: string; color: string }> = {
+  invoice_no: { label: "Number", color: "#2563eb" },
+  date: { label: "Date", color: "#9333ea" },
+  amount: { label: "Amount", color: "#059669" },
+  vendor: { label: "Vendor", color: "#ea580c" },
+};
+
+/**
+ * The extracted value as shown in the spreadsheet: normalized to the same
+ * shape as the Excel value so the two subrows compare at a glance. A match
+ * IS equality under the field's typed comparison, so the Excel rendering is
+ * the normalized form; disagreements normalize the printed value where the
+ * pipeline parsed one (dates in the detail, amounts from the raw span) and
+ * fall back to the raw span otherwise. The raw span stays visible in the
+ * explanation panel.
+ */
+export function normalizedExtracted(
+  field: Field,
+  excel: string,
+  verdict: FieldVerdict,
+): string | null {
+  if (verdict.text == null) return null;
+  if (verdict.verdict === "match") {
+    // Invoice numbers show what the PDF actually prints (minus the '#'
+    // label glyph): deep-tier matches like ledger `41818-1` ↔ printed
+    // `41818` are real, explainable differences the reviewer must SEE —
+    // echoing the Excel value would fake an exact print. Dates/amounts are
+    // typed-equal on a match, so the Excel rendering is the honest
+    // normalized form.
+    if (field === "invoice_no") return verdict.text.replace(/^#/, "");
+    return field === "vendor" ? verdict.text : excel;
+  }
+  if (field === "date") {
+    const printed = verdict.detail.match(/printed (\d{4}-\d{2}-\d{2})/);
+    if (printed) return printed[1];
+  }
+  if (field === "amount") {
+    const raw = verdict.text.replace(/[\s$,]/g, "");
+    const negative = /^\(.*\)$/.test(raw) || raw.startsWith("-");
+    const digits = raw.replace(/[()−-]/g, "");
+    if (/^\d+(\.\d+)?$/.test(digits)) return (negative ? "-" : "") + digits;
+  }
+  if (field === "invoice_no") return verdict.text.replace(/^#/, "");
+  return verdict.text;
 }

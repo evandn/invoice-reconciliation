@@ -34,3 +34,36 @@ def normalize_bbox(
         _clamp(x1 * 1000 / width),
         _clamp(y1 * 1000 / height),
     )
+
+
+def split_line_token(token: Token) -> list[Token]:
+    """OCR line tokens ('WSF782848 04/22/2026 770.00') become word tokens with
+    boxes apportioned by character position, so word-level matching and
+    highlighting never span a whole printed line."""
+    words = token.text.split()
+    if len(words) <= 1:
+        return [token]
+    x0, y0, x1, y1 = token.bbox
+    width = x1 - x0
+    total = len(token.text)
+    out: list[Token] = []
+    cursor = 0
+    for word in words:
+        start = token.text.index(word, cursor)
+        end = start + len(word)
+        cursor = end
+        out.append(
+            Token(
+                text=word,
+                page=token.page,
+                bbox=(
+                    x0 + round(width * start / total),
+                    y0,
+                    x0 + round(width * end / total),
+                    y1,
+                ),
+                source=token.source,
+                conf=token.conf,
+            )
+        )
+    return out

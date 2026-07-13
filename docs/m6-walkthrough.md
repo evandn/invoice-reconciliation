@@ -1,3 +1,9 @@
+> **Superseded (2026-07-12).** This walkthrough describes the original M6
+> review UI (queue, detail view, decision keys), which was replaced by the
+> visualization-only three-panel app — see `docs/review-ui.md` and ADRs
+> 0014–0016. The §3.4 fixture list below remains a useful catalog of what to
+> spot-check, but the "where to look" columns reference removed screens.
+
 # M6 walkthrough — every §3.4 fixture in the review UI
 
 Setup (once):

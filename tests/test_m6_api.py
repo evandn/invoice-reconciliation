@@ -1,6 +1,14 @@
-"""M6 — review API over one batch (04172026: credit memo + HGR subset)."""
+"""Review API tests over one batch (04172026: credit memo + HGR subset).
 
+The server is visualization-only (AP-confirmed): no decision, export, or
+write-back endpoints exist. Artifacts are pre-built with ``run_headless`` so
+the background worker finds every group cached and settles quickly.
+"""
+
+import io
 import json
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -23,140 +31,212 @@ def api(corpus_zips: list[Path], tmp_path_factory: pytest.TempPathFactory) -> Te
     return TestClient(app)
 
 
+def _wait_done(api: TestClient, batch: str = BATCH, timeout: float = 120.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        source = next(
+            s for s in api.get("/api/sources").json()["sources"] if s["batch"] == batch
+        )
+        if source["status"]["state"] in ("done", "error"):
+            return source
+        time.sleep(0.2)
+    raise AssertionError("background verification did not settle in time")
+
+
+def _memo_group(api: TestClient) -> dict:
+    payload = api.get(f"/api/folder/{BATCH}/ARE").json()
+    return next(g for g in payload["groups"] if g["invoice_no"] == "109678")
+
+
 def test_ui_served_statically(api: TestClient) -> None:
     response = api.get("/")
     assert response.status_code == 200
-    assert "invoice-recon review" in response.text  # built index.html
+    assert "invoice-recon" in response.text  # built index.html
 
 
-def test_batches_summary(api: TestClient) -> None:
-    payload = api.get("/api/batches").json()
-    assert len(payload) == 1
-    batch = payload[0]
-    assert batch["batch"] == BATCH
-    assert batch["groups"] > 0
-    assert batch["verified"] + batch["verified_mismatch"] + batch["couldnt_verify"] == batch["groups"]
+def test_security_headers(api: TestClient) -> None:
+    page = api.get("/")
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" in page.headers
+    data = api.get("/api/sources")
+    assert data.headers["x-content-type-options"] == "nosniff"
 
 
-def test_preflight_screen_data(api: TestClient) -> None:
-    payload = api.get(f"/api/preflight/{BATCH}").json()
-    entities = {folder["entity"] for folder in payload["folders"]}
+def test_sources_lists_folders_and_settles_done(api: TestClient) -> None:
+    source = _wait_done(api)
+    assert source["name"] == f"{BATCH}Payables"
+    assert source["status"]["state"] == "done"
+    entities = {f["entity"] for f in source["folders"]}
     assert "ARE" in entities and "AGR" in entities
-    for folder in payload["folders"]:
-        assert folder["hard_failures"] == []
-        assert "checksum" in folder
+    are = next(f for f in source["folders"] if f["entity"] == "ARE")
+    assert are["pdfs"] > 0 and are["workbooks"] >= 1
+    # Two-state counts: match requires triage verified AND vendor matched.
+    assert set(are["counts"]) == {"match", "review"}
+    assert are["counts"]["match"] + are["counts"]["review"] == are["pdfs"]
 
 
-def test_group_results_include_fixtures(api: TestClient) -> None:
-    groups = api.get(f"/api/groups/{BATCH}").json()
-    by_id = {g["group_id"]: g for g in groups}
-    memo = by_id[f"{BATCH}/ARE/109678"]
-    assert memo["expected_total"] == "-6225.18"  # credit memo renders as negative
-    subset = by_id[f"{BATCH}/AGR/109680"]
-    assert subset["amount_ladder_step"] == 2
-    assert "pays 7 of" in subset["verdicts"]["amount"]["detail"]
+def test_folder_rows_merge_excel_and_extracted(api: TestClient) -> None:
+    _wait_done(api)
+    payload = api.get(f"/api/folder/{BATCH}/ARE").json()
+    assert payload["preflight"]["blocking"] is False
+    assert payload["preflight"]["hard_failures"] == []
+
+    memo = _memo_group(api)
+    assert memo["excel"]["amount"] == "-6225.18"  # credit memo, negative Σ
+    assert memo["pdf_name"] == "201685HGR109678.pdf"
+    result = memo["result"]
+    assert result is not None
+    amount = result["verdicts"]["amount"]
+    assert amount["verdict"] == "match"
+    assert amount["bbox"] is not None
+    assert amount["text"], "raw extracted amount span accompanies the verdict"
 
 
-def test_ledger_rows_for_split_view(api: TestClient) -> None:
-    rows = api.get(f"/api/rows/{BATCH}/ARE").json()
-    assert rows
-    memo_rows = [r for r in rows if r["invoice_no_raw"] == "109678"]
-    assert len(memo_rows) == 1
-    assert memo_rows[0]["amount"] == "-6225.18"
-    assert memo_rows[0]["row_idx"] >= 3
+def test_subset_group_reports_ladder_step_2(api: TestClient) -> None:
+    _wait_done(api)
+    payload = api.get(f"/api/folder/{BATCH}/AGR").json()
+    subset = next(g for g in payload["groups"] if g["invoice_no"] == "109680")
+    assert subset["result"]["ladder_step"] == 2
+    assert "pays 7 of" in subset["result"]["verdicts"]["amount"]["detail"]
+    # Every ledger row amount grounds as an Excel hit on the printed lines.
+    assert len(subset["result"]["verdicts"]["amount"]["excel_hits"]) == len(subset["rows"])
 
 
-def test_pdf_bytes_served(api: TestClient) -> None:
-    groups = api.get(f"/api/groups/{BATCH}").json()
-    memo = next(g for g in groups if g["group_id"].endswith("/109678"))
+def test_pdf_bytes_served_with_filename(api: TestClient) -> None:
+    memo = _memo_group(api)
     response = api.get("/api/pdf", params={"batch": BATCH, "member": memo["pdf"]})
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
+    assert "201685HGR109678.pdf" in response.headers["content-disposition"]
     assert response.content[:5] == b"%PDF-"
 
 
-def test_tokens_endpoint_powers_text_layer(api: TestClient) -> None:
-    groups = api.get(f"/api/groups/{BATCH}").json()
-    memo = next(g for g in groups if g["group_id"].endswith("/109678"))
-    tokens = api.get(
+def test_pdf_member_allow_list_blocks_traversal(api: TestClient) -> None:
+    for member in ("../../etc/passwd", "nope.pdf", "04172026Payables/x/../y.pdf"):
+        response = api.get("/api/pdf", params={"batch": BATCH, "member": member})
+        assert response.status_code == 404
+
+
+def test_tokens_are_supplemental_line_level_and_bounded(api: TestClient) -> None:
+    memo = _memo_group(api)
+    payload = api.get(
         "/api/tokens", params={"batch": BATCH, "member": memo["pdf"]}
     ).json()
-    assert tokens, "digital PDF yields native tokens"
+    # Per-page kinds let the client suppress the native layer on garbled pages.
+    assert payload["pages"][0]["kind"] == "text"
+    tokens = payload["tokens"]
+    # Digital PDF: native selection comes from PDF.js untouched; the endpoint
+    # returns only OCR lines that native text does NOT cover (logo regions),
+    # all in 0–1000 space.
     assert all(0 <= v <= 1000 for t in tokens for v in t["bbox"])
-    assert any("109678" in t["text"] for t in tokens)
+    assert all(t["source"] != "native" for t in tokens)
+    # The HGR wordmark logo is not native text — it must be selectable.
+    assert any("hodgdon" in t["text"].lower() for t in tokens)
 
 
-def test_render_png_served(api: TestClient) -> None:
-    groups = api.get(f"/api/groups/{BATCH}").json()
-    memo = next(g for g in groups if g["group_id"].endswith("/109678"))
-    response = api.get(
-        "/api/render", params={"batch": BATCH, "member": memo["pdf"], "page": 1}
-    )
-    assert response.status_code == 200
-    assert response.content[:8] == b"\x89PNG\r\n\x1a\n"
-
-
-def test_decision_lands_in_audit_and_state(api: TestClient) -> None:
-    group_id = f"{BATCH}/ARE/109678"
-    response = api.post(
-        "/api/decision",
-        json={
-            "group_id": group_id,
-            "field": "date",
-            "action": "keep_excel",
-            "who": "evan",
+def test_region_read_reports_all_readers(api: TestClient) -> None:
+    _wait_done(api)
+    memo = _memo_group(api)
+    amount = memo["result"]["verdicts"]["amount"]
+    x0, y0, x1, y1 = amount["bbox"]
+    payload = api.get(
+        "/api/region-read",
+        params={
+            "batch": BATCH,
+            "member": memo["pdf"],
+            "page": amount["page"],
+            "x0": x0,
+            "y0": y0,
+            "x1": x1,
+            "y1": y1,
         },
-    )
-    assert response.status_code == 200
-    decisions = api.get("/api/decisions").json()
-    assert any(d["group_id"] == group_id and d["field"] == "date" for d in decisions)
-    audit = api.get("/api/audit").json()
-    assert any(r["group_id"] == group_id and r["action"] == "keep_excel" for r in audit)
-
-
-def test_bulk_approve_returns_count_and_sum(api: TestClient) -> None:
-    preview = api.get(f"/api/bulk-approve/{BATCH}", params={"triage": "verified"}).json()
-    assert preview["count"] > 0
-    assert "total" in preview  # count-and-sum confirm (§4 Stage 7)
-    confirmed = api.post(
-        "/api/bulk-approve",
-        json={"batch": BATCH, "triage": "verified", "who": "evan"},
     ).json()
-    assert confirmed["approved"] == preview["count"]
-    audit = api.get("/api/audit").json()
-    approvals = [r for r in audit if r["action"] == "bulk_approve"]
-    assert len(approvals) == preview["count"]
+    assert "6,225.18" in payload["native"]["text"].replace(" ", "")
+    engines = {e["engine"] for e in payload["engines"]}
+    assert engines == {"rapidocr", "tesseract"}
 
 
-def test_edit_decision_then_export_writes_corrected_workbook(api: TestClient) -> None:
-    group_id = f"{BATCH}/ARE/109678"
-    rows = api.get(f"/api/rows/{BATCH}/ARE").json()
-    memo_row = next(r for r in rows if r["invoice_no_raw"] == "109678")
-    response = api.post(
-        "/api/decision",
-        json={
-            "group_id": group_id,
-            "field": "amount",
-            "action": "edit",
-            "new_value": "-6225.20",
-            "who": "evan",
+def test_region_read_validates_bounds(api: TestClient) -> None:
+    memo = _memo_group(api)
+    response = api.get(
+        "/api/region-read",
+        params={
+            "batch": BATCH,
+            "member": memo["pdf"],
+            "page": 1,
+            "x0": 900,
+            "y0": 0,
+            "x1": 100,
+            "y1": 50,
         },
     )
-    assert response.status_code == 200
+    assert response.status_code == 422
 
-    export = api.post("/api/export", json={"who": "evan"}).json()
-    assert export["workbooks"], "export produced corrected workbooks"
-    corrected = next(
-        w for w in export["workbooks"] if w["workbook"] == memo_row["workbook"]
+
+def test_upload_rejects_unsafe_and_non_zip(api: TestClient) -> None:
+    result = api.post(
+        "/api/upload",
+        files=[("files", ("evil.zip", b"not a zip", "application/zip"))],
+        data={"paths": json.dumps(["../../evil.zip"])},
+    ).json()
+    assert result["added"] == []
+    assert any("unsafe" in e for e in result["errors"])
+
+    result = api.post(
+        "/api/upload",
+        files=[("files", ("fake.zip", b"not a zip", "application/zip"))],
+        data={"paths": json.dumps(["fake.zip"])},
+    ).json()
+    assert result["added"] == []
+    assert any("not a zip" in e for e in result["errors"])
+
+
+def test_upload_rejects_duplicate_batch_date(api: TestClient) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr(f"{BATCH}Payables/{BATCH}XYZPayable/placeholder.pdf", b"%PDF-1.4")
+    result = api.post(
+        "/api/upload",
+        files=[("files", ("04172026Other.zip", buffer.getvalue(), "application/zip"))],
+        data={"paths": json.dumps(["04172026Other.zip"])},
+    ).json()
+    assert result["added"] == []
+    assert any("already loaded" in e for e in result["errors"])
+
+
+def test_decision_endpoints_are_gone(api: TestClient) -> None:
+    # AP confirmed visualization-only — the mutation surface must not exist.
+    assert api.post("/api/decision", json={}).status_code in (404, 405)
+    assert api.post("/api/export", json={}).status_code in (404, 405)
+    assert api.post("/api/bulk-approve", json={}).status_code in (404, 405)
+
+
+def test_delete_refuses_preloaded_and_unknown_sources(api: TestClient) -> None:
+    # The corpus zip came from the command line — the app must not delete it.
+    source = api.get("/api/sources").json()["sources"][0]
+    assert source["deletable"] is False
+    assert api.delete(f"/api/sources/{source['name']}").status_code == 403
+    assert api.delete("/api/sources/NoSuchSource").status_code == 404
+
+
+def test_uploaded_source_is_deletable_after_confirmation_flow(api: TestClient) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("12312099Payables/12312099TSTPayable/placeholder.pdf", b"%PDF-1.4")
+    uploaded = api.post(
+        "/api/upload",
+        files=[("files", ("12312099Payables.zip", buffer.getvalue(), "application/zip"))],
+        data={"paths": json.dumps(["12312099Payables.zip"])},
+    ).json()
+    assert uploaded["added"] == [{"name": "12312099Payables", "batch": "12312099"}]
+    source = next(
+        s for s in api.get("/api/sources").json()["sources"] if s["batch"] == "12312099"
     )
-    path = Path(corrected["path"])
-    assert path.exists()
+    assert source["deletable"] is True
 
-    import io
-
-    import openpyxl
-
-    wb = openpyxl.load_workbook(io.BytesIO(path.read_bytes()))
-    cell = wb["Sheet1"].cell(row=memo_row["row_idx"], column=12)  # L = Amount
-    assert cell.value == -6225.20
-    assert cell.comment is not None
+    response = api.delete("/api/sources/12312099Payables")
+    assert response.status_code == 200
+    names = {s["name"] for s in api.get("/api/sources").json()["sources"]}
+    assert "12312099Payables" not in names
+    # Removed for real: the name is free for a fresh upload again.
+    assert api.delete("/api/sources/12312099Payables").status_code == 404

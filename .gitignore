@@ -17,3 +17,6 @@ outputs/
 
 # Persistent test caches (renders + OCR tokens — deterministic, rebuildable)
 tests/.cache/
+
+# Design exploration scratch (review images — commit deliberately if wanted)
+design-mockups/
