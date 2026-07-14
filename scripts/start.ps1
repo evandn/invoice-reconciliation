@@ -10,7 +10,7 @@
     window closes or you press Ctrl+C.
 
     SAFETY: teardown kills ONLY the exact server process this script launched
-    (by process handle — never a process tree, never by PID). Before starting,
+    (by process handle - never a process tree, never by PID). Before starting,
     any existing server is found by looking at what is actually listening on the
     port, and is stopped only if its command line proves it is THIS app's server
     (running from this folder). No other process is ever touched.
@@ -69,7 +69,7 @@ function Stop-ExistingServer {
 }
 
 # --- setup ------------------------------------------------------------------
-$env:UV_NO_DEV = '1'  # runtime deps only — no pytest/mypy in the delivered venv
+$env:UV_NO_DEV = '1'  # runtime deps only - no pytest/mypy in the delivered venv
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.venv'))) {
     Write-Host "== First-time setup (downloading Python and packages) =="
     uv python install 3.13
@@ -82,7 +82,7 @@ if (-not (Test-Path -LiteralPath $ServerExe)) {
     throw "Server executable missing: $ServerExe (did 'uv sync' succeed?)."
 }
 
-# --- find the manually-installed Tesseract (second OCR engine, §8) ----------
+# --- find the manually-installed Tesseract (second OCR engine, section 8) ----------
 # Optional: the app runs without it (RapidOCR alone), just with more human
 # flags. The installer does not add it to PATH, so probe the default spots.
 $tess = $null
@@ -96,7 +96,7 @@ if ($tess) {
     $env:INVOICE_RECON_TESSERACT = $tess
     Write-Host "Tesseract: $tess"
 } else {
-    Write-Host "Tesseract: not found — scans will use RapidOCR only. To enable the"
+    Write-Host "Tesseract: not found - scans will use RapidOCR only. To enable the"
     Write-Host "           second engine, install it (see docs\windows-delivery.md)."
 }
 
@@ -109,7 +109,7 @@ Write-Host "== Starting server at $AppUrl =="
 Write-Host "   (leave this window open; close it or press Ctrl+C to stop)"
 
 # Launch the venv's own server executable directly (NOT via 'uv run'), so
-# $server is a handle to the exact server process — the one thing we ever kill.
+# $server is a handle to the exact server process - the one thing we ever kill.
 # -NoNewWindow shares this console so Ctrl+C reaches the server and closing the
 # window ends it.
 $server = Start-Process -FilePath $ServerExe -NoNewWindow -PassThru -ArgumentList @(
@@ -131,7 +131,7 @@ try {
     $server.WaitForExit()
 }
 finally {
-    # Kill ONLY the process we started, addressed by its handle — never a PID,
+    # Kill ONLY the process we started, addressed by its handle - never a PID,
     # never a tree. Cannot affect any other process. Graceful Ctrl+C usually
     # exits it first (HasExited true), making this a no-op.
     if ($server -and -not $server.HasExited) {

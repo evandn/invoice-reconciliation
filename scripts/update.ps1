@@ -47,7 +47,7 @@ if (-not (Test-Path -LiteralPath $Out -PathType Container)) {
 }
 
 # Safety rails before any deletion. Refuse unless outputs\ resolves to a real
-# directory whose parent is exactly the repo root — never a drive root, never
+# directory whose parent is exactly the repo root - never a drive root, never
 # the repo itself, never somewhere outside the app folder.
 $repoFull = (Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd('\')
 $outFull  = (Resolve-Path -LiteralPath $Out).Path.TrimEnd('\')
