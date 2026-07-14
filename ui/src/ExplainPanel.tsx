@@ -8,8 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api, Bbox, Field, FIELD_META, GroupRow, normalizedExtracted } from "./api";
 import {
-  alignedDiff,
-  DiffCell,
+  diffChars,
+  DiffChar,
   explainConfidence,
   explainInvoiceTier,
   explainLadder,
@@ -36,19 +36,16 @@ function stateLabel(verdict: { verdict: string; confidence: number }): {
     : { label: "Review", className: "text-red-700" };
 }
 
-// One column of the stacked diff: a matched glyph, a changed glyph (red), or a
-// gap — a dim tinted slot holding the column where the other row has an extra
-// character, so the two rows stay glyph-aligned.
-function diffCell(cell: DiffCell, i: number) {
-  if (cell == null)
-    return (
-      <span key={i} className="bg-red-100/60 text-transparent">
-        {" "}
-      </span>
-    );
+// One glyph of a diff row: a changed character is bold red on a tint; an
+// unchanged one renders plain. The row carries only its own characters, so
+// the Excel and PDF rows stack independently without gap padding.
+function diffChar(c: DiffChar, i: number) {
   return (
-    <span key={i} className={cn(cell.changed && "bg-red-100 font-bold text-red-700")}>
-      {cell.ch}
+    <span
+      key={i}
+      className={cn(c.kind === "changed" && "rounded-sm bg-red-100 font-bold text-red-700")}
+    >
+      {c.ch}
     </span>
   );
 }
@@ -106,7 +103,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
   const extracted = normalizedExtracted(field, excelValue, verdict);
   const diff =
     needsReview && extracted != null && extracted !== excelValue
-      ? alignedDiff(excelValue, extracted)
+      ? diffChars(excelValue, extracted)
       : null;
   const candidates = field === "vendor" ? (group.result.evidence.vendor_candidates ?? []) : [];
 
@@ -122,17 +119,17 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
       </p>
 
       {diff && (
-        // Stack the values with each glyph directly above its counterpart, so
-        // the reviewer compares them column by column; a gap (dim slot) marks
-        // where one side has a character the other doesn't.
+        // Excel on top, PDF below on its own line, so the reviewer reads the
+        // two values one under the other; each row highlights only the
+        // characters that differ from the other side.
         <div className="mt-1 font-mono text-[13px] leading-snug">
           <div className="flex gap-2">
             <span className="w-10 shrink-0 text-muted-foreground">Excel</span>
-            <span className="whitespace-pre">{diff.top.map(diffCell)}</span>
+            <span>{diff.a.map(diffChar)}</span>
           </div>
           <div className="flex gap-2">
             <span className="w-10 shrink-0 text-muted-foreground">PDF</span>
-            <span className="whitespace-pre">{diff.bottom.map(diffCell)}</span>
+            <span>{diff.b.map(diffChar)}</span>
           </div>
         </div>
       )}
