@@ -2,8 +2,8 @@
 name = "invoice-recon"
 version = "0.1.0"
 description = "Verifies accounts-payable Excel ledgers against source invoice PDFs and produces a corrected Excel as the source of truth"
-# Pinned below 3.14: PaddlePaddle (PP-StructureV3 escalation tier, ADR 0005)
-# ships wheels only through cp313.
+# Pinned to 3.13: the native OCR/PDF wheels (onnxruntime, opencv, pymupdf) are
+# proven on cp313; not all publish cp314 wheels yet. Widen once they do.
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "openpyxl>=3.1",
@@ -13,13 +13,8 @@ dependencies = [
     "pytesseract>=0.3.13",
     "opencv-python-headless>=4.10",
     "pillow>=10",
-    "babel>=2.14",
-    "python-dateutil>=2.9",
-    "dateparser>=1.2",
     "rapidfuzz>=3.9",
     "jellyfish>=1.0",
-    "paddlepaddle>=3.0",
-    "paddleocr>=3.0",
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "python-multipart>=0.0.9",

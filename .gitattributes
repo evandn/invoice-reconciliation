@@ -1,0 +1,4 @@
+# Windows delivery scripts must check out with CRLF so cmd.exe / PowerShell
+# run them cleanly regardless of the committing platform.
+*.bat text eol=crlf
+*.ps1 text eol=crlf

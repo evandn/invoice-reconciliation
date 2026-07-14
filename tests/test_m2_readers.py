@@ -64,3 +64,18 @@ def test_reader_b_both_engines_read_a_scan(tmp_path: Path, scan_bytes: bytes) ->
         assert all(t.conf is not None for t in tokens)
         joined = " ".join(t.text for t in tokens)
         assert any(ch.isdigit() for ch in joined)
+
+
+def test_tesseract_reader_degrades_when_binary_absent(
+    tmp_path: Path, scan_bytes: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No vendored/installed Tesseract must not crash a review: the second
+    reader returns nothing and RapidOCR carries the scan alone (ADR 0017)."""
+    from invoice_recon import ocr
+
+    monkeypatch.setattr(ocr, "_TESSERACT_CMD", None)
+    cache = RenderCache(tmp_path, dpi=200)
+    sha = hashlib.sha256(scan_bytes).hexdigest()
+    png = cache.page_png(scan_bytes, sha, page=1)
+
+    assert ocr.TesseractReader().read_page(png, page=1) == ()
