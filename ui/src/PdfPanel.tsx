@@ -10,7 +10,18 @@
 //   the Excel value appears (mismatch forensics).
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Eye, EyeOff, Minus, Plus, Search, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Minus,
+  Plus,
+  RotateCw,
+  Search,
+  X,
+} from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
@@ -22,6 +33,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { Input } from "@/components/ui/input";
 import { shortcut } from "@/lib/utils";
 import { api, Bbox, Field, FIELD_META, FIELDS, PageKind, PdfToken } from "./api";
@@ -264,6 +276,10 @@ export function PdfPanel({
   // Momentary peek behind the boxes — never a sticky preference (see the
   // reset effect below).
   const [boxesHidden, setBoxesHidden] = useState(false);
+  // Load failure (corrupt/zero-byte/missing PDF) + a nonce the Retry button
+  // bumps to re-run the load effect.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const tokensQuery = useQuery({
     queryKey: ["tokens", batch, member],
@@ -313,6 +329,7 @@ export function PdfPanel({
     setNativeEntries([]);
     setSearchQuery("");
     setSearchIndex(0);
+    setLoadError(null);
     const task = pdfjsLib.getDocument(api.pdfUrl(batch, member));
     void task.promise
       .then(async (loaded) => {
@@ -349,12 +366,16 @@ export function PdfPanel({
         setDims(sizes);
         setNativeEntries(entries);
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        // A cancelled/destroyed load rejects too — ignore those; surface only
+        // a genuine failure so the panel can offer a retry instead of spinning.
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
+      });
     return () => {
       cancelled = true;
       void task.destroy();
     };
-  }, [batch, member]);
+  }, [batch, member, reloadNonce]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -595,17 +616,25 @@ export function PdfPanel({
           </Button>
         </span>
       </header>
-      <div className="flex flex-wrap gap-x-3.5 gap-y-0.5 border-b bg-card px-3 py-1 text-[11.5px] text-muted-foreground">
+      <div className="flex flex-wrap gap-x-3.5 gap-y-0.5 border-b bg-card px-3 py-1 text-[11px] text-muted-foreground">
         {FIELDS.map((f: Field) => {
           const located = locatedFields.has(f);
           return (
-            <span
+            <Hint
               key={f}
-              className={located ? "flex items-center gap-1.5" : "flex items-center gap-1.5 opacity-40"}
-              title={
+              tip={
                 located
                   ? `A box in this color outlines the ${FIELD_META[f].label.toLowerCase()} in the invoice below`
                   : `The ${FIELD_META[f].label.toLowerCase()} was not found in this invoice`
+              }
+              render={
+                <span
+                  className={
+                    located
+                      ? "flex items-center gap-1.5"
+                      : "flex items-center gap-1.5 opacity-40"
+                  }
+                />
               }
             >
               <span
@@ -613,43 +642,49 @@ export function PdfPanel({
                 style={{ borderColor: FIELD_META[f].color }}
               />
               {FIELD_META[f].label}
-            </span>
+            </Hint>
           );
         })}
         {highlights.some((h) => h.kind === "excel") && (
-          <span
-            className="flex items-center gap-1.5"
-            title="Dashed boxes mark where the ledger's value shows up in the invoice — handy when the two disagree"
+          <Hint
+            tip="Dashed boxes mark where the ledger's value shows up in the invoice — handy when the two disagree"
+            render={<span className="flex items-center gap-1.5" />}
           >
             <span className="inline-block h-2.5 w-3.5 rounded-sm border-2 border-dashed border-amber-500 bg-amber-400/20" />
             Excel value found here
-          </span>
+          </Hint>
         )}
         <div className="ml-auto flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setBoxesHidden((v) => !v)}
-            className="flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
-            title={
+          <Hint
+            tip={
               boxesHidden
                 ? "Show the highlight boxes"
                 : "Hide every highlight box to read the values beneath — restored on the next spreadsheet click"
             }
+            render={
+              <button
+                type="button"
+                onClick={() => setBoxesHidden((v) => !v)}
+                className="flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
+              />
+            }
           >
             {boxesHidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
             {boxesHidden ? "Show boxes" : "Hide boxes"}
-          </button>
+          </Hint>
           {pdfType && (
-            <span
-              className="font-medium uppercase tracking-wide text-muted-foreground/80"
-              title={
+            <Hint
+              tip={
                 pdfType === "Digital"
                   ? "This invoice arrived as a digital file — its text is read straight from the file."
                   : "This invoice arrived as a scanned or photographed image — its text is read from the picture, so values get an extra cross-check."
               }
+              render={
+                <span className="font-medium uppercase tracking-wide text-muted-foreground/80" />
+              }
             >
               {pdfType}
-            </span>
+            </Hint>
           )}
         </div>
       </div>
@@ -682,9 +717,31 @@ export function PdfPanel({
                 />
               );
             })}
-          {!doc && (
-            <div className="p-8 text-muted-foreground">Loading {pdfName}…</div>
-          )}
+          {!doc &&
+            (loadError ? (
+              <div className="mx-auto mt-10 max-w-sm rounded-md border border-destructive/40 bg-destructive/5 p-5 text-center">
+                <AlertTriangle className="mx-auto size-6 text-destructive" />
+                <p className="mt-2 font-medium text-foreground">
+                  Couldn't open this invoice
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground" title={loadError}>
+                  The PDF may be missing or damaged.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => {
+                    setLoadError(null);
+                    setReloadNonce((n) => n + 1);
+                  }}
+                >
+                  <RotateCw className="size-3.5" /> Try again
+                </Button>
+              </div>
+            ) : (
+              <div className="p-8 text-muted-foreground">Loading {pdfName}…</div>
+            ))}
         </div>
       </div>
     </section>

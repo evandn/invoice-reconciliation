@@ -32,35 +32,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Hint } from "@/components/ui/hint";
 import { cn, shortcut } from "@/lib/utils";
 import { api, Source, SourceFolder, StateCounts } from "./api";
 
-/** Icon + explanation pairing: every status glyph explains itself on hover. */
-function Hint({ tip, children }: { tip: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex items-center" />}>
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{tip}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 function CountBadges({ counts }: { counts: StateCounts }) {
   return (
-    <span className="flex shrink-0 gap-2 text-[11.5px] font-normal tabular-nums">
+    <span className="flex shrink-0 gap-2 text-[11px] font-normal tabular-nums">
       <Hint
         tip={`${counts.match} invoice group${counts.match === 1 ? "" : "s"} fully matched — every field agrees with the PDF at high confidence.`}
       >
-        <span className="text-emerald-600">✓{counts.match}</span>
+        <span className="text-emerald-700">✓{counts.match}</span>
       </Hint>
       {counts.review > 0 && (
         <Hint
           tip={`${counts.review} invoice group${counts.review === 1 ? "" : "s"} need review — a value disagrees with the PDF, wasn't found, or matched with low confidence.`}
         >
-          <span className="font-medium text-red-600">✗{counts.review}</span>
+          <span className="font-medium text-red-700">✗{counts.review}</span>
         </Hint>
       )}
     </span>
@@ -70,6 +58,7 @@ function CountBadges({ counts }: { counts: StateCounts }) {
 interface Props {
   sources: Source[];
   loadError: string | null;
+  loading: boolean;
   selected: { batch: string; entity: string } | null;
   onSelect: (batch: string, entity: string) => void;
   onChanged: () => void;
@@ -175,12 +164,22 @@ function SourceStatus({ source }: { source: Source }) {
     return <span className="ml-auto text-[11px] text-muted-foreground">queued</span>;
   if (status.state === "error")
     return (
-      <span
-        className="ml-auto text-[11px] font-semibold text-destructive"
-        title={status.error ?? ""}
+      <Hint
+        tip={
+          <span className="block max-w-64">
+            Verification of this batch failed and stopped.
+            {status.error ? (
+              <span className="mt-1 block text-background/80">{status.error}</span>
+            ) : null}{" "}
+            Remove and re-upload the batch to try again.
+          </span>
+        }
       >
-        error
-      </span>
+        <span className="ml-auto flex items-center gap-0.5 text-[11px] font-semibold text-destructive">
+          <AlertTriangle className="size-3" />
+          failed
+        </span>
+      </Hint>
     );
   return null;
 }
@@ -188,6 +187,7 @@ function SourceStatus({ source }: { source: Source }) {
 export function FileList({
   sources,
   loadError,
+  loading,
   selected,
   onSelect,
   onChanged,
@@ -311,8 +311,12 @@ export function FileList({
         </Button>
       </div>
       {loadError && (
-        <div className="m-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-          {loadError}
+        <div
+          className="m-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+          title={loadError}
+        >
+          Couldn't reach the verification service. Check that it's running, then
+          retry.
         </div>
       )}
       <ScrollArea className="min-h-0 flex-1 overscroll-contain">
@@ -412,7 +416,7 @@ export function FileList({
                           >
                             <span
                               data-name
-                              className="min-w-0 flex-1 select-text truncate text-[12.5px]"
+                              className="min-w-0 flex-1 select-text truncate text-[12px]"
                             >
                               {folder.folder}
                             </span>
@@ -427,10 +431,18 @@ export function FileList({
             );
           })}
           {visible.length === 0 && (
-            <div className="p-4 text-[13px] text-muted-foreground">
-              {items.length === 0
-                ? "No sources yet — upload batch zips below or drop them here."
-                : "No folder matches the search."}
+            <div className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
+              {loading ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" /> Loading batches…
+                </>
+              ) : loadError ? (
+                "Couldn't load your batches."
+              ) : items.length === 0 ? (
+                "No sources yet — upload batch zips below or drop them here."
+              ) : (
+                "No folder matches the search."
+              )}
             </div>
           )}
         </div>

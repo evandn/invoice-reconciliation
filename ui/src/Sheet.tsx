@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Hint } from "@/components/ui/hint";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
@@ -52,6 +53,7 @@ interface Props {
   payload: FolderPayload;
   sourceName: string;
   processing: boolean;
+  jobError: string | null;
   selectedGroup: string | null;
   activeField: Field | null;
   onSelect: (group: GroupRow, field: Field | null) => void;
@@ -134,7 +136,7 @@ function PreflightBanner({ payload }: { payload: FolderPayload }) {
   if (issues.length === 0) return null;
   return (
     <div
-      className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12.5px] text-destructive"
+      className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12px] text-destructive"
       role="alert"
     >
       ⛔ {issues.join(" · ")}
@@ -146,6 +148,7 @@ export function Sheet({
   payload,
   sourceName,
   processing,
+  jobError,
   selectedGroup,
   activeField,
   onSelect,
@@ -244,7 +247,7 @@ export function Sheet({
       count: counts.review,
       title: "Show only invoices that need a human check — a value disagrees with the PDF, wasn't found, or couldn't be confirmed. Stays on across folders.",
       activeClass: "border-red-400 bg-red-50 text-red-900",
-      iconClass: "text-red-600",
+      iconClass: "text-red-700",
     },
     {
       value: "match",
@@ -252,13 +255,23 @@ export function Sheet({
       count: counts.match,
       title: "Show only invoices fully confirmed against their PDF. Stays on across folders.",
       activeClass: "border-emerald-400 bg-emerald-50 text-emerald-900",
-      iconClass: "text-emerald-600",
+      iconClass: "text-emerald-700",
     },
   ];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PreflightBanner payload={payload} />
+      {jobError && (
+        <div
+          className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12px] text-destructive"
+          role="alert"
+          title={jobError}
+        >
+          ⛔ Verification of this batch didn't finish — some results below may be
+          incomplete. Remove and re-upload the batch to try again.
+        </div>
+      )}
       {/* One toolbar, same height as the file-list toolbar: the breadcrumb
           locates the ledger on the left; search + state toggles sit on the
           right. */}
@@ -302,22 +315,26 @@ export function Sheet({
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {chips.map(({ value, icon: Icon, count, title, activeClass, iconClass }) => (
-            <button
+            <Hint
               key={value}
-              type="button"
-              title={title}
-              aria-pressed={stateFilter === value}
-              className={cn(
-                "flex items-center gap-1 rounded-md border px-1.5 py-1 text-xs tabular-nums transition-colors hover:bg-accent",
-                stateFilter === value
-                  ? cn("font-semibold", activeClass)
-                  : "border-transparent text-muted-foreground",
-              )}
-              onClick={() => setStateFilter(value)}
+              tip={title}
+              render={
+                <button
+                  type="button"
+                  aria-pressed={stateFilter === value}
+                  className={cn(
+                    "flex items-center gap-1 rounded-md border px-1.5 py-1 text-xs tabular-nums transition-colors hover:bg-accent",
+                    stateFilter === value
+                      ? cn("font-semibold", activeClass)
+                      : "border-transparent text-muted-foreground",
+                  )}
+                  onClick={() => setStateFilter(value)}
+                />
+              }
             >
               <Icon className={cn("size-3.5", iconClass)} />
               {count}
-            </button>
+            </Hint>
           ))}
         </div>
       </div>
@@ -335,11 +352,15 @@ export function Sheet({
             const column = table.getColumn(field)!;
             const dir = column.getIsSorted();
             return (
-              <button
+              <Hint
                 key={field}
-                className="group flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[12.5px] font-semibold"
-                onClick={column.getToggleSortingHandler()}
-                title={`Click to sort by ${FIELD_META[field].label}. The colored dot is this field's highlight color in the invoice.`}
+                tip={`Click to sort by ${FIELD_META[field].label}. The colored dot is this field's highlight color in the invoice.`}
+                render={
+                  <button
+                    className="group flex items-center gap-1.5 px-2.5 py-1.5 text-left text-[12px] font-semibold"
+                    onClick={column.getToggleSortingHandler()}
+                  />
+                }
               >
                 <span
                   className="size-2 shrink-0 rounded-[3px]"
@@ -353,7 +374,7 @@ export function Sheet({
                 ) : (
                   <ArrowUpDown className="size-3 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground" />
                 )}
-              </button>
+              </Hint>
             );
           })}
         </div>
@@ -388,25 +409,29 @@ export function Sheet({
                   {FIELDS.map((field) => {
                     const verdict = group.result?.verdicts[field];
                     return (
-                      <div
+                      <Hint
                         key={field}
-                        className={cn(
-                          "row-span-2 grid grid-rows-subgrid",
-                          activeField === field &&
-                            isSelected &&
-                            "rounded-sm outline outline-2 -outline-offset-2 outline-blue-600",
-                        )}
-                        title={
+                        tip={
                           group.result == null
                             ? "Still checking this invoice…"
                             : cellNeedsReview(verdict)
                               ? "Needs your review — click to see why"
                               : "Confirmed against the invoice — click to see the evidence"
                         }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelect(group, field);
-                        }}
+                        render={
+                          <div
+                            className={cn(
+                              "row-span-2 grid grid-rows-subgrid",
+                              activeField === field &&
+                                isSelected &&
+                                "rounded-sm outline outline-2 -outline-offset-2 outline-blue-600",
+                            )}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelect(group, field);
+                            }}
+                          />
+                        }
                       >
                         <div className="break-words px-2.5 pt-1.5 text-[13px]">
                           {field === "amount" ? (
@@ -414,7 +439,7 @@ export function Sheet({
                               {money(group.excel.amount)}
                               {negative && (
                                 <Badge
-                                  className="ml-1.5 h-4 bg-violet-100 px-1 text-[9.5px] font-bold text-violet-800"
+                                  className="ml-1.5 h-4 bg-violet-100 px-1 text-[11px] font-bold text-violet-800"
                                   title="Credit memo — a negative amount (money owed back), not a charge"
                                 >
                                   credit
@@ -422,7 +447,7 @@ export function Sheet({
                               )}
                               {group.rows.length > 1 && (
                                 <button
-                                  className="ml-2 inline-flex items-center text-[11px] text-primary hover:underline"
+                                  className="ml-2 inline-flex items-center text-[11px] text-blue-700 hover:underline"
                                   title="See the individual ledger rows that add up to this total"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -467,7 +492,7 @@ export function Sheet({
                               : normalized;
                           })()}
                         </div>
-                      </div>
+                      </Hint>
                     );
                   })}
                 </div>

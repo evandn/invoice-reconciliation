@@ -4,6 +4,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api, Bbox, Field, FIELD_META, GroupRow, normalizedExtracted } from "./api";
@@ -80,9 +81,9 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
     </div>
   );
 
-  // Fixed fraction: a quarter of the middle column, so switching fields or
-  // longer explanations never reflow the spreadsheet; overflow scrolls here.
-  const PANEL = "h-1/4 shrink-0 overflow-y-auto overscroll-contain border-t-2 bg-card px-3.5 py-2.5";
+  // Fills its resizable panel (drag the divider above to resize); tall content
+  // scrolls here rather than reflowing the spreadsheet.
+  const PANEL = "h-full overflow-y-auto overscroll-contain bg-card px-3.5 py-2.5";
 
   if (!group.result || !verdict) {
     return (
@@ -134,15 +135,19 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
         </div>
       )}
 
-      <table className="mt-1.5 w-full text-[12.5px]">
+      <table className="mt-1.5 w-full text-[12px]">
         <tbody className="[&_th]:w-[130px] [&_th]:whitespace-nowrap [&_th]:py-0.5 [&_th]:pr-3 [&_th]:text-left [&_th]:align-top [&_th]:font-semibold [&_th]:text-muted-foreground [&_td]:break-words [&_td]:py-0.5">
           <tr>
-            <th title="The value from your Excel ledger">Excel value</th>
+            <Hint tip="The value from your Excel ledger" render={<th />}>
+              Excel value
+            </Hint>
             <td>{excelValue}</td>
             <td className="w-[90px]" />
           </tr>
           <tr>
-            <th title="Text stored inside the PDF file itself">Text layer</th>
+            <Hint tip="Text stored inside the PDF file itself" render={<th />}>
+              Text layer
+            </Hint>
             <td>
               {verdict.bbox ? (
                 readsQuery.isPending ? (
@@ -152,7 +157,12 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
                     <em className="text-muted-foreground/70">no text at this spot</em>
                   )
                 ) : (
-                  String(readsQuery.error ?? "unavailable")
+                  <em
+                    className="text-muted-foreground/70"
+                    title={String(readsQuery.error ?? "")}
+                  >
+                    couldn't read this spot
+                  </em>
                 )
               ) : (
                 (verdict.text ?? <em className="text-muted-foreground/70">nothing grounded</em>)
@@ -162,9 +172,12 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           </tr>
           {reads?.engines.map((engine, i) => (
             <tr key={i}>
-              <th title="An independent automated read of this exact spot. We compare two so a single misread doesn't slip through; the percentage is how sure that read is.">
+              <Hint
+                tip="An independent automated read of this exact spot. We compare two so a single misread doesn't slip through; the percentage is how sure that read is."
+                render={<th />}
+              >
                 Model {i + 1}
-              </th>
+              </Hint>
               <td>
                 {engine.text || <em className="text-muted-foreground/70">nothing read</em>}
               </td>
@@ -175,9 +188,12 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           ))}
           {field === "amount" && (
             <tr>
-              <th title="How the group's total was checked against the amounts printed in the invoice">
+              <Hint
+                tip="How the group's total was checked against the amounts printed in the invoice"
+                render={<th />}
+              >
                 Arithmetic
-              </th>
+              </Hint>
               <td colSpan={2}>
                 {explainLadder(group.result.ladder_step)}{" "}
                 {verdict.detail && `(${verdict.detail})`}
@@ -186,9 +202,12 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           )}
           {field === "invoice_no" && verdict.verdict === "match" && (
             <tr>
-              <th title="How the printed invoice number lines up with the ledger's — matched exactly, or matched after ignoring a formatting difference">
+              <Hint
+                tip="How the printed invoice number lines up with the ledger's — matched exactly, or matched after ignoring a formatting difference"
+                render={<th />}
+              >
                 Match tier
-              </th>
+              </Hint>
               <td colSpan={2}>{explainInvoiceTier(verdict.detail)}</td>
             </tr>
           )}
@@ -203,11 +222,11 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           >
             Closest vendor lines seen
           </h4>
-          <ul className="ml-4 list-disc text-[12.5px]">
+          <ul className="ml-4 list-disc text-[12px]">
             {candidates.map((candidate, index) => (
               <li key={index}>
                 <button
-                  className="text-primary underline-offset-2 hover:underline disabled:text-muted-foreground disabled:no-underline"
+                  className="text-blue-700 underline-offset-2 hover:underline disabled:text-muted-foreground disabled:no-underline"
                   disabled={!candidate.bbox || !candidate.page}
                   title="Jump to this line in the invoice"
                   onClick={() =>
@@ -230,11 +249,11 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
           <h4 className="text-xs font-semibold text-muted-foreground">
             Where the Excel value appears in the PDF
           </h4>
-          <ul className="ml-4 list-disc text-[12.5px]">
+          <ul className="ml-4 list-disc text-[12px]">
             {verdict.excel_hits.map((hit, index) => (
               <li key={index}>
                 <button
-                  className="text-primary underline-offset-2 hover:underline"
+                  className="text-blue-700 underline-offset-2 hover:underline"
                   title="Jump to this spot in the invoice"
                   onClick={() => onJump(hit.page, hit.bbox)}
                 >
@@ -244,7 +263,7 @@ export function ExplainPanel({ batch, group, field, onJump, onClose }: Props) {
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-[11.5px] text-amber-700">
+          <p className="mt-1 text-[11px] text-amber-700">
             Dashed yellow boxes in the viewer — use them to judge where the
             ledger entry came from and which side is right.
           </p>

@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { PanelLeft } from "lucide-react";
+import { Loader2, PanelLeft, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
@@ -78,6 +78,7 @@ export function App() {
   const [jump, setJump] = useState<JumpTarget | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
   const sidebarRef = useRef<PanelImperativeHandle | null>(null);
+  const explainRef = useRef<PanelImperativeHandle | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const sheetSearchRef = useRef<HTMLInputElement>(null);
   const jumpSeq = useRef(0);
@@ -100,16 +101,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Cold-open restore: a bare URL returns to the last review position.
-  useEffect(() => {
-    if (restored.current) return;
-    restored.current = true;
-    if (!search.b && !search.e) {
-      const last = loadLastSearch();
-      if (last?.b && last.e) void navigate({ to: "/", search: last, replace: true });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   useEffect(() => {
     if (search.b && search.e) saveLastSearch(search);
   }, [search]);
@@ -130,6 +121,34 @@ export function App() {
   const selectedSource = sources.find((s) => s.batch === selected?.batch);
   const processing =
     !!selectedSource && ["queued", "processing"].includes(selectedSource.status.state);
+  // A selection is real only if its batch AND folder are in the loaded source
+  // list — the folder fetch and the restore/guard below both hinge on this.
+  const knownSelection = (batch?: string, entity?: string): boolean =>
+    !!batch &&
+    !!entity &&
+    sources.some((s) => s.batch === batch && s.folders.some((f) => f.entity === entity));
+  const selectionKnown = knownSelection(selected?.batch, selected?.entity);
+
+  // Cold-open restore + stale-selection guard, applied once the source list
+  // has loaded. A bare URL returns to the last *still-present* review
+  // position; a URL (or a restored position) that points at a batch/folder no
+  // longer loaded — e.g. a fresh `serve` against a different --out — falls
+  // back to the home screen instead of 404-ing on an unknown batch.
+  useEffect(() => {
+    if (!sourcesQuery.isSuccess || restored.current) return;
+    restored.current = true;
+    if (search.b || search.e) {
+      if (!knownSelection(search.b, search.e)) {
+        saveLastSearch({});
+        void navigate({ to: "/", search: {}, replace: true });
+      }
+      return;
+    }
+    const last = loadLastSearch();
+    if (knownSelection(last?.b, last?.e)) void navigate({ to: "/", search: last!, replace: true });
+    else if (last) saveLastSearch({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourcesQuery.isSuccess]);
 
   const folderQuery = useQuery({
     queryKey: [
@@ -141,16 +160,36 @@ export function App() {
       selectedSource?.status.done,
     ],
     queryFn: () => api.folder(selected!.batch, selected!.entity),
-    enabled: selected != null,
+    enabled: selectionKnown,
     placeholderData: (previous) => previous,
   });
   const folder = folderQuery.data ?? null;
+  // `folder` may still hold the PREVIOUS folder (placeholderData) while the new
+  // one loads — treat it as ready only when it actually matches the selection,
+  // so a switch shows a loading overlay instead of the stale ledger.
+  const folderReady =
+    folder != null &&
+    folder.batch === selected?.batch &&
+    folder.entity === selected?.entity;
+  const jobError =
+    selectedSource?.status.state === "error"
+      ? (selectedSource.status.error ?? "verification failed")
+      : null;
 
   const selectedGroup: GroupRow | null = useMemo(
     () => folder?.groups.find((g) => g.group_id === search.g) ?? null,
     [folder, search.g],
   );
   const activeField: Field | null = search.f ?? null;
+  const explainOpen = selectedGroup != null && activeField != null;
+
+  // Drive the collapsible explanation panel (a real resizable panel now) from
+  // whether a field is active: open to a sensible height (the reviewer can then
+  // drag the divider), collapse it away when no field is selected.
+  useEffect(() => {
+    if (explainOpen) explainRef.current?.resize("32%");
+    else explainRef.current?.collapse();
+  }, [explainOpen]);
 
   const jumpTo = useCallback((page: number, bbox: Bbox) => {
     jumpSeq.current += 1;
@@ -195,6 +234,9 @@ export function App() {
         if (e.key === "Escape") target.blur();
         return;
       }
+      // Single-key shortcuts must ignore modifier chords, or ⌘1–⌘4 (tab switch)
+      // and Ctrl/Alt+B collide with browser shortcuts (Ctrl/⌘+K handled above).
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "/") {
         e.preventDefault();
         // Primary content search: the spreadsheet when it's open, otherwise
@@ -285,8 +327,54 @@ export function App() {
     return out;
   }, [selectedGroup, activeField]);
 
+  // Shared loading / error placeholders for the center column, so the stale
+  // overlay and the first-load state show identical copy.
+  const folderBusy = (
+    <span className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" /> Opening ledger…
+    </span>
+  );
+  const folderErrorState = (
+    <div className="max-w-sm rounded-md border border-destructive/40 bg-card p-4 text-center">
+      <p className="font-medium text-foreground">Couldn't load this ledger</p>
+      <p
+        className="mt-1 text-xs text-muted-foreground"
+        title={folderQuery.error ? String(folderQuery.error) : undefined}
+      >
+        The verification service may be busy or offline.
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-3"
+        onClick={() => void folderQuery.refetch()}
+      >
+        <RotateCw className="size-3.5" /> Try again
+      </Button>
+    </div>
+  );
+  const sourcesErrorState = (
+    <div className="max-w-sm rounded-md border border-destructive/40 bg-card p-4 text-center">
+      <p className="font-medium text-foreground">Couldn't load your batches</p>
+      <p
+        className="mt-1 text-xs text-muted-foreground"
+        title={sourcesQuery.error ? String(sourcesQuery.error) : undefined}
+      >
+        The verification service may be offline.
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mt-3"
+        onClick={() => void sourcesQuery.refetch()}
+      >
+        <RotateCw className="size-3.5" /> Try again
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="flex h-dvh bg-background text-[13.5px]">
+    <div className="flex h-dvh bg-background text-[13px]">
       {!sidebarOpen && (
         <div className="flex w-9 shrink-0 flex-col items-center border-r bg-card pt-1.5">
           <Button
@@ -331,6 +419,7 @@ export function App() {
           <FileList
             sources={sources}
             loadError={sourcesQuery.error ? String(sourcesQuery.error) : null}
+            loading={sourcesQuery.isPending}
             selected={selected}
             onSelect={selectFolder}
             onChanged={() => void sourcesQuery.refetch()}
@@ -354,40 +443,71 @@ export function App() {
               onLayoutChanged={(layout) => savePanelLayout("inner", layout)}
             >
               <ResizablePanel defaultSize="54%" minSize="35%">
-                <main className="flex h-full min-w-0 flex-col overflow-hidden">
-                  {folderQuery.error && (
-                    <div className="m-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
-                      {String(folderQuery.error)}
-                    </div>
-                  )}
+                <main className="relative flex h-full min-w-0 flex-col overflow-hidden">
                   {folder ? (
                     <>
-                      <Sheet
-                        payload={folder}
-                        sourceName={selectedSource?.name ?? folder.batch}
-                        processing={processing}
-                        selectedGroup={search.g ?? null}
-                        activeField={activeField}
-                        onSelect={selectGroup}
-                        onVisibleChange={setVisibleIds}
-                        searchRef={sheetSearchRef}
-                      />
-                      {selectedGroup && activeField && (
-                        <ExplainPanel
-                          batch={folder.batch}
-                          group={selectedGroup}
-                          field={activeField}
-                          onJump={jumpTo}
-                          onClose={() =>
-                            void navigate({
-                              to: "/",
-                              search: (prev) => ({ ...prev, f: undefined }),
-                              replace: true,
-                            })
-                          }
+                      <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
+                        <ResizablePanel defaultSize={explainOpen ? "68%" : "100%"} minSize="30%">
+                          <Sheet
+                            payload={folder}
+                            sourceName={selectedSource?.name ?? folder.batch}
+                            processing={processing}
+                            jobError={jobError}
+                            selectedGroup={search.g ?? null}
+                            activeField={activeField}
+                            onSelect={selectGroup}
+                            onVisibleChange={setVisibleIds}
+                            searchRef={sheetSearchRef}
+                          />
+                        </ResizablePanel>
+                        <ResizableHandle
+                          className={explainOpen ? undefined : "pointer-events-none opacity-0"}
                         />
+                        <ResizablePanel
+                          collapsible
+                          collapsedSize="0px"
+                          defaultSize={explainOpen ? "32%" : "0px"}
+                          minSize="15%"
+                          maxSize="72%"
+                          panelRef={explainRef}
+                        >
+                          {explainOpen && selectedGroup && activeField ? (
+                            <ExplainPanel
+                              batch={folder.batch}
+                              group={selectedGroup}
+                              field={activeField}
+                              onJump={jumpTo}
+                              onClose={() =>
+                                void navigate({
+                                  to: "/",
+                                  search: (prev) => ({ ...prev, f: undefined }),
+                                  replace: true,
+                                })
+                              }
+                            />
+                          ) : null}
+                        </ResizablePanel>
+                      </ResizablePanelGroup>
+                      {!folderReady && (
+                        <div className="absolute inset-0 z-20 grid place-items-center bg-card/70 p-6 text-center backdrop-blur-[1px]">
+                          {folderQuery.isError ? folderErrorState : folderBusy}
+                        </div>
                       )}
                     </>
+                  ) : selectionKnown ? (
+                    <div className="grid h-full place-items-center p-6 text-center">
+                      {folderQuery.isError ? folderErrorState : folderBusy}
+                    </div>
+                  ) : sourcesQuery.isError ? (
+                    <div className="grid h-full place-items-center p-6 text-center">
+                      {sourcesErrorState}
+                    </div>
+                  ) : sourcesQuery.isPending ? (
+                    <div className="grid h-full place-items-center p-6 text-center text-muted-foreground">
+                      <span className="flex items-center gap-2 text-sm">
+                        <Loader2 className="size-4 animate-spin" /> Loading…
+                      </span>
+                    </div>
                   ) : (
                     <div className="grid h-full place-items-center p-6 text-center text-muted-foreground">
                       {sources.length === 0
