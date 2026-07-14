@@ -18,7 +18,10 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <TooltipProvider delay={250}>
+        {/* delay: native-title-like pause before opening. timeout=0 disables
+            Base UI's "instant reopen" grouping, so sweeping across the many
+            per-cell tooltips no longer flashes them one after another. */}
+        <TooltipProvider delay={600} closeDelay={0} timeout={0}>
           <RouterProvider router={router} />
         </TooltipProvider>
         <Toaster position="bottom-left" richColors />
