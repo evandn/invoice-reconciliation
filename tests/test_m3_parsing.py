@@ -65,6 +65,9 @@ def test_parse_amount_rejects_non_money(text: str) -> None:
         ("24-Jun-2026", dt.date(2026, 6, 24)),  # DD-Mon-YYYY
         ("31 Mar 2026", dt.date(2026, 3, 31)),  # D Mon YYYY, spaced (IN106611)
         ("31 Mar, 2026", dt.date(2026, 3, 31)),
+        ("May 19th 2026", dt.date(2026, 5, 19)),  # ordinal day, Month Dth YYYY (#26-1196)
+        ("May 1st 2026", dt.date(2026, 5, 1)),
+        ("19th May 2026", dt.date(2026, 5, 19)),  # ordinal day, Dth Mon YYYY
         ("2026-06-03", dt.date(2026, 6, 3)),  # YYYY-MM-DD
         ("04-30-26", dt.date(2026, 4, 30)),  # MM-DD-YY
         ("5-1-26", dt.date(2026, 5, 1)),  # M-D-YY

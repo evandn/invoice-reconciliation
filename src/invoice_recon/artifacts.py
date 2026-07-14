@@ -36,8 +36,12 @@ from .verify import GroupResult
 # the not-found vendor hint is narrowed to the name's own column; v12: OCR
 # corroboration weights the engines by confidence — a near-certain primary read
 # of the ledger's own value stands over a lower-confidence dissent from the
-# weaker engine ('$045801'/'1N274592'), only an unsure primary stays a review).
-ARTIFACT_VERSION = 12
+# weaker engine ('$045801'/'1N274592'), only an unsure primary stays a review);
+# v13: ordinal-day dates parse ('May 19th 2026' → the ledger date, #26-1196),
+# and a date value can never be assigned as the invoice number — a neighbouring
+# 'Invoice Date' column no longer outscores the real id (#PM97974 shows the
+# printed 'PM64641', not '5/1/2026').
+ARTIFACT_VERSION = 13
 
 
 class ArtifactStore:

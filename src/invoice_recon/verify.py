@@ -18,7 +18,7 @@ from .extract import Extraction
 from .fields import AmountCandidate, Candidate, DateCandidate, FieldCandidates, Line
 from .invmatch import invoice_no_match, unicode_fold
 from .pairing import InvoiceGroup
-from .parsing import DateReading
+from .parsing import DateReading, date_readings
 from .routing import RouteKind
 from .tokens import Bbox, Token, split_line_token
 from .vendor import (
@@ -380,6 +380,11 @@ def _assign_invoice_no(cands: FieldCandidates) -> Candidate | None:
     scored: list[tuple[int, Candidate]] = []
     for cand in cands.ids:
         if " " in cand.text or len(cand.text) < 4:
+            continue
+        # A value that parses as a date is never the invoice number — else a
+        # digit-rich '5/1/2026' outscores the real id and the panel shows a date
+        # as the invoice number (#PM97974).
+        if date_readings(cand.text):
             continue
         digits = sum(c.isdigit() for c in cand.text)
         if digits < 4:

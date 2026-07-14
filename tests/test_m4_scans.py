@@ -122,6 +122,17 @@ def test_scan_matches_survive_a_weak_engine_dissent(
         assert v.confidence >= 0.90, (gid, v.confidence)
 
 
+def test_date_column_never_assigned_as_invoice_number(
+    scan_results: dict[str, GroupResult],
+) -> None:
+    # #PM97974's ledger id isn't printed (the scan shows 'PM64641'); the
+    # Excel-blind fallback must surface a real printed id, never the neighbouring
+    # 'Invoice Date' value '5/1/2026' just because it carries more digits.
+    inv = scan_results["05292026/SLF/PM97974"].verdicts["invoice_no"]
+    assert inv.verdict == "unverified"  # ledger id genuinely absent from the PDF
+    assert inv.text is None or "/" not in inv.text  # never a date like 5/1/2026
+
+
 def test_scan_amounts_overall(scan_results: dict[str, GroupResult]) -> None:
     matched = [r for r in scan_results.values() if r.verdicts["amount"].verdict == "match"]
     # Scans OCR at ≥0.998 on this corpus (§7 D4) — expect near-total coverage;

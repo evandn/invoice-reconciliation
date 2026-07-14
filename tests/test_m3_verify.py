@@ -259,6 +259,16 @@ def test_invoice_date_labeled_survives_adjacent_due_terms(
     assert r.verdicts["date"].bbox is not None
 
 
+def test_ordinal_invoice_date_matches_ledger(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    # #26-1196 prints 'Date: May 19th 2026' — the ordinal 'th' must parse so the
+    # invoice date matches the ledger (2026-05-19), not read as 'not found'.
+    r = corpus_results["05212026/ARE/26-1196"]
+    assert r.verdicts["date"].verdict == "match"
+    assert r.verdicts["date"].bbox is not None
+
+
 def test_vendor_name_minus_descriptor_reads_as_match(
     corpus_results: dict[str, GroupResult],
 ) -> None:

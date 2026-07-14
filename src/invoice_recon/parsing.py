@@ -32,14 +32,17 @@ _MONTHS = {
 _MONTH_ALT = "|".join(sorted(_MONTHS, key=len, reverse=True))
 
 _NUMERIC_DATE_RE = re.compile(r"^(\d{1,4})([/-])(\d{1,2})(?:\2(\d{2,4}))?$")
+# The day may carry an ordinal suffix — invoices write `May 19th 2026`
+# (#26-1196) and `19th May 2026` as often as the plain form.
+_ORDINAL = r"(?:st|nd|rd|th)?"
 _MONTH_D_Y_RE = re.compile(
-    rf"^({_MONTH_ALT})\.?\s+(\d{{1,2}}),?\s+(\d{{4}})$", re.IGNORECASE
+    rf"^({_MONTH_ALT})\.?\s+(\d{{1,2}}){_ORDINAL},?\s+(\d{{4}})$", re.IGNORECASE
 )
 # Hyphenated (`24-Jun-2026`, Collins) and spaced (`31 Mar 2026`) both occur;
 # a spaced form that only month-parses would wrongly cap a real full-date
 # match at month level.
 _D_MON_Y_RE = re.compile(
-    rf"^(\d{{1,2}})(?:-|\s+)({_MONTH_ALT})\.?(?:-|,?\s+)(\d{{4}})$", re.IGNORECASE
+    rf"^(\d{{1,2}}){_ORDINAL}(?:-|\s+)({_MONTH_ALT})\.?(?:-|,?\s+)(\d{{4}})$", re.IGNORECASE
 )
 _MONTH_Y_RE = re.compile(rf"^({_MONTH_ALT})\.?\s+(\d{{4}})$", re.IGNORECASE)
 

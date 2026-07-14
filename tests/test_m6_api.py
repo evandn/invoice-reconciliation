@@ -51,7 +51,7 @@ def _memo_group(api: TestClient) -> dict:
 def test_ui_served_statically(api: TestClient) -> None:
     response = api.get("/")
     assert response.status_code == 200
-    assert "invoice-recon" in response.text  # built index.html
+    assert "Invoice Reconciliation" in response.text  # built index.html (title)
 
 
 def test_security_headers(api: TestClient) -> None:
