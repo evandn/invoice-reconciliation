@@ -22,6 +22,20 @@ runs in the background with live progress, uploads persist across restarts
 and are removable in the app, and every review position is a deep-linkable
 URL. Full UI guide: `docs/review-ui.md`.
 
+### No invoices to hand?
+
+`demo/` holds a **fully synthetic** 51-invoice batch — safe to show publicly,
+and the only batch that is committed (`invoices/` never is):
+
+```bash
+uv run invoice-recon serve demo/08182026Payables.zip --out outputs-demo
+```
+
+It reproduces the corpus's awkward shapes (credit memo, subset billing, scans,
+wordmark-only vendor, trailing-dot pair, …) and plants two genuine discrepancies
+so the review queue has something in it. See `demo/README.md` and
+`demo/MANIFEST.md`; regenerate with `scripts/make_demo_batch.py`.
+
 ## Layout
 
 - `src/invoice_recon/` — pipeline (ingest → pair → extract → verify → triage),

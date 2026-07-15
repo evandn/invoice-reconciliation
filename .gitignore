@@ -12,8 +12,13 @@ ui/tsconfig.tsbuildinfo
 # Corpus: real invoices with live bank/routing numbers — never committed (spec §5.1)
 invoices/
 
-# Pipeline outputs
-outputs/
+# The synthetic demo batch IS committed (demo/*.zip) — it holds no real data.
+# Only the loose rendered PDFs are ignored: they duplicate the zip's contents
+# and are re-emitted by `make_demo_batch.py --keep`.
+demo/pdfs/
+
+# Pipeline outputs — `outputs-demo/` is what demo/README.md tells you to serve into
+outputs*/
 
 # Persistent test caches (renders + OCR tokens — deterministic, rebuildable)
 tests/.cache/
