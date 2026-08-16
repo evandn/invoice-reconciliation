@@ -12,6 +12,16 @@ from invoice_recon.zipwalk import Batch, scan_batch
 
 CORPUS_DIR = Path(__file__).resolve().parent.parent / "invoices"
 
+SPEC_CORPUS_END = "07072026"  # last batch measured by spec §3 (on 2026-07-11)
+
+
+def is_spec_batch(batch_date: str) -> bool:
+    """True for the 26 spec-measured batches (2026-04-01 → 2026-07-07).
+    `invoices/` also receives live batches after the measurement date;
+    spec-pinned corpus tallies exclude them — new batches pin their own
+    fixtures instead of silently shifting the spec constants."""
+    return batch_date[4:] + batch_date[:4] <= SPEC_CORPUS_END[4:] + SPEC_CORPUS_END[:4]
+
 
 @pytest.fixture(scope="session")
 def corpus_zips() -> list[Path]:

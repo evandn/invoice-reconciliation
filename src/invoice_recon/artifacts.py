@@ -40,8 +40,18 @@ from .verify import GroupResult
 # v13: ordinal-day dates parse ('May 19th 2026' → the ledger date, #26-1196),
 # and a date value can never be assigned as the invoice number — a neighbouring
 # 'Invoice Date' column no longer outscores the real id (#PM97974 shows the
-# printed 'PM64641', not '5/1/2026').
-ARTIFACT_VERSION = 13
+# printed 'PM64641', not '5/1/2026'); v14: the amount equality guard — an
+# unlabeled hit equal to the ledger sum no longer verifies when a labeled
+# total contradicts it (HGR 595-keying class), subset reconciliation sits
+# below the verified band as reviewer evidence (ADR 0018), 'Sub-Total' folds
+# into the anti list, label-left takes precedence over label-above, and OCR
+# corroboration never lifts a verdict above its semantic cap; v15: the
+# arithmetic-role blind assigner (ADR 0019) — step 1 compares the ledger Σ to
+# the document's assigned amount due, confidently different totals are
+# verified mismatches with subset framing as evidence, a Σ printing as any
+# non-summand value surfaces both, and phantom qty+rate token joins are
+# no longer amount candidates.
+ARTIFACT_VERSION = 15
 
 
 class ArtifactStore:

@@ -16,25 +16,26 @@ in the audience notices:
 
 | | |
 |---|---|
-| `invoice-recon run` (triage) | **48 verified · 2 mismatches · 2 couldn't-verify** |
-| Review UI (per entity folder) | **46 match · 6 review** |
+| `invoice-recon run` (triage) | **47 verified · 3 mismatches · 2 couldn't-verify** |
+| Review UI (per entity folder) | **45 match · 7 review** |
 
 Both are right. Triage treats **vendor as a soft flag and excludes it**; the UI's
 `match` state requires every field to match *including* vendor. So two extra rows
 surface in the UI — see the third group below.
 
-### The review queue: 6 of 52 groups, in three flavours
+### The review queue: 7 of 52 groups, in three flavours
 
-**1. Two genuine discrepancies — the corrections.** The ledger and the PDF really
+**1. Three genuine discrepancies — the corrections.** The ledger and the PDF really
 disagree; the tool proves it and shows you the exact spot:
 
 | Folder | Invoice # | Vendor | What disagrees |
 |---|---|---|---|
 | CST | `73155` | Silver Fork Pool Service | **Date** — PDF prints 8/3/2026, ledger says 2026-08-05 |
 | VER | `61204` | Northgate Overhead Doors | **Amount** — ledger 1,024.00, PDF prints 1,240.00 (transposed keying) |
+| KWD | `210455` | Redstone Realty Partners | **Amount** — the folder pays 5 of the statement's 12 printed lines (2,975.00 of 7,140.00). Subset shapes are keying errors (ADR 0018/0019): a verified mismatch, with the paid lines highlighted. |
 
-**2. Two that agree on every field but are still withheld.** Nothing is wrong with
-them — the evidence just isn't strong enough to *call* them verified, and the
+**2. Two that are withheld for a human.** Nothing is proven wrong with them —
+the evidence just isn't strong enough to *call* them verified, and the
 pipeline errs toward couldn't-verify over a false match (spec §5.4). This is the
 slide to linger on when someone asks how far the tool can be trusted:
 
@@ -79,7 +80,7 @@ the alias once and the payee code goes quiet for both (spec §10):
 | MPL | `INV-IW20714` | Ironwood Grounds | wordmark-only vendor (name is a raster logo, not text) + 2-page invoice |
 | MPL | `100402551730` | Ridgeway Uniform Supply | 6 duplicate-content rows in one group — physical-row-index identity |
 | KWD | `104` | Clearwater Backflow Testing | scanned (image-only) route |
-| KWD | `210455` | Redstone Realty Partners | subset billing: 12 lines printed, this folder pays 5 — ladder step 2, 'pays 5 of 12 lines'. Group Σ ≠ printed total by design, NOT a mismatch |
+| KWD | `210455` | Redstone Realty Partners | subset shape: 12 lines printed, this folder pays 5 — a verified amount mismatch (printed total 7,140.00 != group sum 2,975.00) with 'pays 5 of 12 lines' as the explanation (ADR 0018/0019) |
 | KWD | `210488` | Redstone Realty Partners | credit memo: negative total, parenthesised print — no sign-related false mismatch |
 | KWD | `118604` | Sierra Peak Mechanical | row lives in the supplemental (2).xlsx — folder ledger = union of workbooks |
 | KWD | `62255` | Willow Creek Irrigation | row lives in the supplemental (2).xlsx — folder ledger = union of workbooks |

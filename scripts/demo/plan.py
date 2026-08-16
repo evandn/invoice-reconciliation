@@ -326,8 +326,10 @@ def build_invoices() -> list[Invoice]:
     inv.append(_inv("KWD", "cle030", "104", "kwdtxdal", "Kingswood Maple", 11, 1, route="scan",
                     note="scanned (image-only) route"))
 
-    # Subset-billed multi-property statement: 12 lines printed, the folder pays 7.
-    # Group Σ ≠ printed total BY DESIGN — amount ladder step 2 resolves it.
+    # Subset-shaped multi-property statement: 12 lines printed, the folder
+    # pays 5. The assigned total (7,140.00) confidently differs from the
+    # group sum, so this is a verified mismatch (ADR 0018/0019), with the
+    # pays-N-of-M reconciliation riding along as the explanation.
     sub_props = ["kwdtxdal", "kwdilchi"]
     sub_lines: list[Line] = []
     all_sites = [
@@ -347,8 +349,9 @@ def build_invoices() -> list[Invoice]:
         rows=[Row(t, money("595.00"), VENDOR_BY_CODE["red007"].account, f"monthly management fee - {s}")
               for t, s in all_sites if t.startswith(("kwd", "mpl"))],
         lines=sub_lines, site="Portfolio - August 2026", pages=2,
-        note="subset billing: 12 lines printed, this folder pays 5 — ladder step 2, "
-             "'pays 5 of 12 lines'. Group Σ ≠ printed total by design, NOT a mismatch",
+        note="subset shape: 12 lines printed, this folder pays 5 — a verified "
+             "amount mismatch (printed total 7,140.00 != group sum 2,975.00) with "
+             "'pays 5 of 12 lines' as the explanation (ADR 0018/0019)",
     )
     inv.append(red)
 

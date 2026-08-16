@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from invoice_recon.ledger import FolderLedger
-from invoice_recon.verify import GroupResult
+from invoice_recon.verify import VERIFIED_BAND, GroupResult
+
+from conftest import is_spec_batch
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +66,8 @@ def scan_results(
 def test_scan_fixture_covers_all_non_digital_groups(
     scan_results: dict[str, GroupResult],
 ) -> None:
-    assert len(scan_results) == 60  # 58 scans + 2 garbled
+    spec = [gid for gid in scan_results if is_spec_batch(gid[:8])]
+    assert len(spec) == 60  # 58 scans + 2 garbled
 
 
 # T15 — Scanned splits via OCR: portions and totals located with high conf.
@@ -85,7 +88,10 @@ def test_t15_wsf782848_all_four_portions(scan_results: dict[str, GroupResult]) -
     r = scan_results["06232026/SLF/WSF782848"]
     assert r.expected_total == Decimal("2870.00")
     assert r.verdicts["amount"].verdict == "match"
-    assert r.verdicts["amount"].confidence >= 0.99
+    # Two agreeing engines keep OCR-earned confidence up to the verdict's own
+    # semantic cap — corroboration confirms an assignment, it cannot outrank
+    # it (the clamp that keeps sub-band subset evidence sub-band).
+    assert r.verdicts["amount"].confidence >= VERIFIED_BAND
     portions = r.evidence["portions"]
     assert isinstance(portions, list)
     assert len(portions) == 4
@@ -93,7 +99,11 @@ def test_t15_wsf782848_all_four_portions(scan_results: dict[str, GroupResult]) -
 
 
 def test_garbled_wsf_pdfs_verify_via_ocr(scan_results: dict[str, GroupResult]) -> None:
-    garbled = [r for r in scan_results.values() if r.route == "garbled"]
+    garbled = [
+        r
+        for gid, r in scan_results.items()
+        if r.route == "garbled" and is_spec_batch(gid[:8])
+    ]
     assert len(garbled) == 2
     for r in garbled:
         assert r.verdicts["amount"].verdict == "match", r.group_id

@@ -3,7 +3,7 @@
 Verifies accounts-payable Excel ledgers against source invoice PDFs and visualizes
 every discrepancy with grounded in-document highlights (AP-confirmed: read-only —
 nothing is written back to Excel; see `docs/adr/0014`). The system specification is
-`spec.md` at the repo root, as amended by the ADRs (0014–0016); the review app is
+`spec.md` at the repo root, as amended by the ADRs (0014–0016, 0018–0019); the review app is
 documented in `docs/review-ui.md`, and the domain glossary is `CONTEXT.md`.
 
 ## Agent skills

@@ -4,9 +4,15 @@ from pathlib import Path
 
 from invoice_recon.stats import compute_stats, format_stats
 
+from conftest import is_spec_batch
+
+
+def _spec_zips(zips: list[Path]) -> list[Path]:
+    return [p for p in zips if is_spec_batch(p.name[:8])]
+
 
 def test_stats_reproduce_spec_3_1(corpus_zips: list[Path]) -> None:
-    stats = compute_stats(corpus_zips)
+    stats = compute_stats(_spec_zips(corpus_zips))
     assert stats.batches == 26
     assert stats.entity_folders == 129
     assert stats.workbooks == 132
@@ -25,5 +31,5 @@ def test_stats_reproduce_spec_3_1(corpus_zips: list[Path]) -> None:
 
 
 def test_stats_render_as_text(corpus_zips: list[Path]) -> None:
-    text = format_stats(compute_stats(corpus_zips))
+    text = format_stats(compute_stats(_spec_zips(corpus_zips)))
     assert "26" in text and "1,603" in text and "1,266" in text

@@ -37,9 +37,9 @@ discrepancies show a character-level diff with the differing digits marked.
 | 10 | AP `(N)` dedupe | 06092026 SWF `72406228(2)` | tier `paren-n` |
 | 11 | Unicode dash U+00AD | 06252026 AFI `214410-1` | tier `unicode` |
 | 12 | Ids with internal spaces | e.g. 04212026 SLF `47 - 2250408` | card + detail render the raw id |
-| 13 | Subset billing | 04172026 AGR `109680` | card shows "pays 7 of 12 lines: 4,165.00 of 7,140.00"; verified at ladder 2 |
+| 13 | Subset shape (keying error, ADR 0018/0019) | 04172026 AGR `109680` | verified-mismatch card: extracted $7,140.00 vs ledger 4,165.00, detail carries "pays 7 of 12 lines" and the paid lines highlight |
 | 14 | 12-duplicate-row group | 07072026 AFI `100402284890` | one card, 12 row chips with distinct physical row indices |
-| 15 | 41-row multi-property group | 05082026 SLF `109701` | one card = one decision; 41 rows, ladder 2 |
+| 15 | 41-row multi-property group | 05082026 SLF `109701` | one card = one decision; 41 rows, verified-mismatch (subset shape) |
 | 16 | 20-page PDF | 06092026 SLF `6791` (Active Air) | page thumbnails 1–20, navigation + zoom, highlight survives both |
 | 17 | Real date mismatches | 04212026 SLF `47 - 2250408`, 06022026 SLF `196` (+ 04142026 SLF `947014331`, 06092026 AGR `2600501513`, 07022026 AGR `IN276226`) | verified-mismatch cards; date field shows struck-through Excel vs printed value; click → PDF jumps to the highlighted date |
 | 18 | Identical-amount invoices | Blue Air `500006207`/`500006208` | two independent cards, each highlighting its own PDF |

@@ -24,7 +24,11 @@ def test_templates_learned_from_run(batch_out: Path) -> None:
     store = TemplateStore(batch_out / "templates")
     hod = store.load("hod001")
     assert hod.invoices_seen > 0
-    assert hod.subset_billing  # 109680 verified at ladder step 2 in this batch
+    # Subset-shaped HGR groups are verified mismatches under ADR 0019 (and
+    # step-2 landings couldn't-verify under ADR 0018); templates learn only
+    # from triage == "verified", so subset_billing is no longer machine-
+    # learned either way — the flag survives as documentation only.
+    assert not hod.subset_billing
     assert "Hodgdon Group Realty, Inc." in hod.vendor_ledger_names
 
 

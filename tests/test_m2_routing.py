@@ -8,6 +8,8 @@ import pytest
 from invoice_recon.routing import Route, classify_pdf
 from invoice_recon.zipwalk import Batch
 
+from conftest import is_spec_batch
+
 
 @pytest.fixture(scope="session")
 def corpus_routes(corpus_batches: list[Batch]) -> dict[str, Route]:
@@ -22,12 +24,20 @@ def corpus_routes(corpus_batches: list[Batch]) -> dict[str, Route]:
 
 
 def test_t11_exactly_58_image_only(corpus_routes: dict[str, Route]) -> None:
-    scans = [name for name, r in corpus_routes.items() if r.route == "scan"]
+    scans = [
+        name
+        for name, r in corpus_routes.items()
+        if r.route == "scan" and is_spec_batch(name[:8])
+    ]
     assert len(scans) == 58
 
 
 def test_t11_garbled_wsf_pdfs_route_to_ocr(corpus_routes: dict[str, Route]) -> None:
-    garbled = {name for name, r in corpus_routes.items() if r.route == "garbled"}
+    garbled = {
+        name
+        for name, r in corpus_routes.items()
+        if r.route == "garbled" and is_spec_batch(name[:8])
+    }
     assert garbled == {
         "05192026Payables/05192026AREPayable/201416WesternStatesFireWSF774548.pdf",
         "06022026Payables/06022026AREPayable/201416WesternStatesFireWSF777560.pdf",
@@ -56,9 +66,10 @@ def test_t11_junk_markers_flagged_without_downgrade(
 
 
 def test_t11_all_routes_partition(corpus_routes: dict[str, Route]) -> None:
-    assert len(corpus_routes) == 1266
+    spec = {n: r for n, r in corpus_routes.items() if is_spec_batch(n[:8])}
+    assert len(spec) == 1266
     counts = {route: 0 for route in ("digital", "scan", "garbled")}
-    for r in corpus_routes.values():
+    for r in spec.values():
         counts[r.route] += 1
     assert counts["scan"] == 58 and counts["garbled"] == 2
     assert counts["digital"] == 1266 - 58 - 2

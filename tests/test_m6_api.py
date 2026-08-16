@@ -92,14 +92,19 @@ def test_folder_rows_merge_excel_and_extracted(api: TestClient) -> None:
     assert amount["text"], "raw extracted amount span accompanies the verdict"
 
 
-def test_subset_group_reports_ladder_step_2(api: TestClient) -> None:
+def test_subset_group_reports_mismatch_with_line_evidence(api: TestClient) -> None:
+    # ADR 0018/0019: the subset-shaped HGR group is a verified mismatch — the
+    # assigned total is the extracted value, and the pays-N-of-M subset
+    # reconciliation rides along as the explanation.
     _wait_done(api)
     payload = api.get(f"/api/folder/{BATCH}/AGR").json()
     subset = next(g for g in payload["groups"] if g["invoice_no"] == "109680")
-    assert subset["result"]["ladder_step"] == 2
-    assert "pays 7 of" in subset["result"]["verdicts"]["amount"]["detail"]
+    assert subset["result"]["ladder_step"] == 3
+    verdict = subset["result"]["verdicts"]["amount"]
+    assert verdict["verdict"] == "mismatch"
+    assert "pays 7 of" in verdict["detail"]
     # Every ledger row amount grounds as an Excel hit on the printed lines.
-    assert len(subset["result"]["verdicts"]["amount"]["excel_hits"]) == len(subset["rows"])
+    assert len(verdict["excel_hits"]) == len(subset["rows"])
 
 
 def test_pdf_bytes_served_with_filename(api: TestClient) -> None:

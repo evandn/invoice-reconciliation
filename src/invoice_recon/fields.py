@@ -167,6 +167,13 @@ class FieldCandidates:
 
     def _scan_line(self, line: Line, prev_line: Line | None) -> None:
         self._scan_letter_spaced(line, prev_line)
+        # How many tokens on this line already parse as amounts on their own:
+        # disambiguates a bare-integer two-token join. On a table row (>= 2
+        # amounts: qty, rate, total) the join is a phantom gluing qty onto its
+        # rate ('1 678.00' → 1678.00); on a sparse line it is a genuine
+        # space-grouped amount ('Amount Due 1 432.75') that only ever parses
+        # via the join.
+        line_amounts = sum(1 for t in line.tokens if parse_amount(t.text) is not None)
         n = len(line.tokens)
         for start in range(n):
             for width in (1, 2, 3, 4):
@@ -188,7 +195,9 @@ class FieldCandidates:
                         left=left,
                         above=above,
                     )
-                if width <= 2:
+                if width <= 2 and not (
+                    width == 2 and span[0].text.isdigit() and line_amounts >= 2
+                ):
                     joined = text if width == 1 else "".join(t.text for t in span)
                     value = parse_amount(joined)
                     if value is not None:

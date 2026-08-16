@@ -14,6 +14,8 @@ from decimal import Decimal
 from typing import Callable, Literal
 
 from . import gazetteer
+from .amounts import AmountAnalysis, analyze_amounts, is_intermediate_amount
+from .amounts import is_target_amount as _is_target_amount
 from .extract import Extraction
 from .fields import AmountCandidate, Candidate, DateCandidate, FieldCandidates, Line
 from .invmatch import invoice_no_match, unicode_fold
@@ -56,6 +58,14 @@ VendorOcrFn = Callable[[], "tuple[Token, ...]"]
 """Lazy OCR of the letterhead region → tokens with text, confidence, bbox."""
 
 VERIFIED_BAND = 0.90  # §8: ≥0.90 verified · 0.60–0.90 light review · <0.60 no
+
+# Subset/line-item reconciliation is evidence for a human, never a verdict:
+# AP confirmed (2026-08-16, ADR 0018) that ledger groups paying a strict
+# subset of an invoice's lines are presumptively keying errors, not partial
+# payments — so a step-2 landing sits below the verified band and triages to
+# couldn't-verify, with the pays-N-of-M framing and printed total preserved
+# as the reviewer's evidence.
+SUBSET_EVIDENCE_CONFIDENCE = 0.85
 
 
 def triage_of(core: tuple[FieldVerdict, ...]) -> Triage:
@@ -108,12 +118,6 @@ class GroupResult:
     evidence: dict[str, object] = field(default_factory=dict)
 
 
-def _positive_amount_label(context: str) -> bool:
-    return bool(gazetteer.AMOUNT_POSITIVE.search(context)) and not gazetteer.AMOUNT_ANTI.search(
-        context
-    )
-
-
 def _amount_label_text(cands: FieldCandidates, cand: Candidate) -> str:
     """Totals-chain labels sit far left of right-aligned values ('Amount Due
     ......... $2,692.36'), so amounts consider the whole line left of the
@@ -127,73 +131,171 @@ def _amount_label_text(cands: FieldCandidates, cand: Candidate) -> str:
     return f"{cand.context} {normalize_context(left_of_value)}"
 
 
-def _is_target_amount(cands: FieldCandidates, c: AmountCandidate) -> bool:
-    return _positive_amount_label(_amount_label_text(cands, c.candidate))
-
-
 def _verify_amount(
     group: InvoiceGroup, cands: FieldCandidates
 ) -> tuple[FieldVerdict, int | None]:
     expected = group.expected_total
+    analysis = analyze_amounts(cands)
+    assignment = analysis.assignment
+    credit_ok = expected < 0 and _page_has_credit_markup(cands)
 
-    # Step 1 — group Σ printed verbatim, sign-aware. A negative Σ may match a
-    # bare positive print only when the page carries credit markup — a
-    # sign-blind match against an ordinary positive amount would be a false
-    # match (§4 Stage 5: negative Σ ↔ parenthesized/negative print).
-    hits = [c for c in cands.amounts if c.value == expected]
-    if not hits and expected < 0 and _page_has_credit_markup(cands):
-        hits = [c for c in cands.amounts if c.value == -expected]
-    if hits:
-        best = max(hits, key=lambda c: (_is_target_amount(cands, c), c.candidate.bbox[1]))
-        confidence = 0.98 if _is_target_amount(cands, best) else 0.95
-        detail = "group-total"
-        if expected < 0:
-            detail = "group-total (credit memo)"
+    def is_expected(value: Decimal) -> bool:
+        # Sign-aware: a negative Σ may match a bare positive print only when
+        # the page carries credit markup (§4 Stage 5: negative Σ ↔
+        # parenthesized/negative print).
+        return value == expected or (credit_ok and value == -expected)
+
+    # Step 1 — the ledger Σ equals the document's own assigned amount due
+    # (spec §4 Stage 5: Σ(rows) == amount-due/grand-total — the slot, never
+    # "any number on the page").
+    if assignment is not None and is_expected(assignment.value):
+        detail = "group-total (credit memo)" if expected < 0 else "group-total"
         return (
             FieldVerdict(
                 "match",
-                confidence,
+                0.98 if assignment.labeled else 0.95,
                 detail,
-                best.candidate.page,
-                best.candidate.bbox,
-                text=best.candidate.text,
+                assignment.candidate.page,
+                assignment.candidate.bbox,
+                text=assignment.candidate.text,
             ),
             1,
         )
 
-    # Step 2 — subset/line-item reconciliation: every row pays a distinct
-    # printed line, property token corroborating when printed (entity prefix
-    # dropped: ledger `agrazavo` ↔ printed `swfazavo` — compare from char 3).
-    step2 = _subset_reconcile(group, cands)
-    if step2 is not None:
-        return step2, 2
-
-    # Step 3 — grounded printed total exists and differs ⇒ mismatch; else
-    # insufficient evidence. Either way, ground each ledger row amount that
-    # does print — dashed hints showing where the Excel values came from.
-    printed = _assigned_total(cands)
-    if printed is not None:
+    if assignment is None:
+        # The assigner abstained — role-gated equality still corroborates: a
+        # Σ printed outside any line-item table, uncontradicted by any
+        # assignment, is the label-less layout's total (Aeroscape's bare
+        # totals stack). A summand-only equality never verifies.
+        hits = [
+            c
+            for c in cands.amounts
+            if is_expected(c.value)
+            and (c.candidate.page, c.candidate.line_index) not in analysis.summand_lines
+            # An anti-labeled occurrence (`Subtotal 500.00` with the real
+            # total lost to a graphic) is a chain member, not corroboration.
+            and not is_intermediate_amount(cands, c)
+        ]
+        if hits:
+            best = max(hits, key=lambda c: (_is_target_amount(cands, c), c.candidate.bbox[1]))
+            detail = "group-total (credit memo)" if expected < 0 else "group-total"
+            return (
+                FieldVerdict(
+                    "match",
+                    0.98 if _is_target_amount(cands, best) else 0.95,
+                    detail,
+                    best.candidate.page,
+                    best.candidate.bbox,
+                    text=best.candidate.text,
+                ),
+                1,
+            )
+        # No assignment and no non-summand equality: subset reconciliation is
+        # reviewer evidence (ADR 0018), else insufficient evidence.
+        step2 = _subset_reconcile(group, cands)
+        if step2 is not None:
+            return step2, 2
         return (
             FieldVerdict(
-                "mismatch",
-                0.9,
-                f"printed total {printed.value} != group sum {expected}",
-                printed.candidate.page,
-                printed.candidate.bbox,
-                text=printed.candidate.text,
+                "unverified",
+                0.3,
+                "no grounded total found",
                 excel_hits=_row_amount_hits(group, cands),
             ),
             3,
         )
+
+    # The assigned amount due differs from the ledger Σ. Subset reconciliation
+    # runs as evidence either way (which lines the rows pay).
+    step2 = _subset_reconcile(group, cands)
+
+    if assignment.strength in ("strong", "moderate") and any(
+        is_expected(v) for v in analysis.non_summand_values
+    ):
+        # The ledger amount does print — as a chain member or another field
+        # (Athens: CURRENT CHARGES keyed, TOTAL AMOUNT DUE differs; a keyed
+        # pre-tax subtotal). Never pick by Excel; surface both (§4 Stage 5).
+        return (
+            FieldVerdict(
+                "unverified",
+                0.55,
+                f"ledger amount prints on the document, but its amount due is "
+                f"{assignment.value:,.2f} — surfacing both",
+                assignment.candidate.page,
+                assignment.candidate.bbox,
+                text=assignment.candidate.text,
+                excel_hits=_equality_hits(group, cands, analysis, credit_ok),
+            ),
+            3,
+        )
+
+    if assignment.strength in ("strong", "moderate"):
+        # A confidently assigned total that differs, with the ledger amount
+        # printing nowhere outside line items ⇒ verified mismatch; the subset
+        # framing rides along as the explanation of what the rows do pay.
+        detail = f"printed total {assignment.value} != group sum {expected}"
+        if step2 is not None:
+            detail += f"; {step2.detail}"
+        return (
+            FieldVerdict(
+                "mismatch",
+                0.9,
+                detail,
+                assignment.candidate.page,
+                assignment.candidate.bbox,
+                text=assignment.candidate.text,
+                excel_hits=step2.excel_hits if step2 is not None else _row_amount_hits(group, cands),
+            ),
+            3,
+        )
+
+    # Weak assignment — not enough to accuse (or to headline in a
+    # surface-both claim). Subset evidence if it exists, else surface the
+    # likeliest total softly, grounding any ledger-amount printings.
+    if step2 is not None:
+        return step2, 2
+    weak_hits = _equality_hits(group, cands, analysis, credit_ok)
     return (
         FieldVerdict(
             "unverified",
-            0.3,
-            "no grounded total found",
-            excel_hits=_row_amount_hits(group, cands),
+            0.4,
+            f"no confident total; document's likeliest total is {assignment.value:,.2f}",
+            assignment.candidate.page,
+            assignment.candidate.bbox,
+            text=assignment.candidate.text,
+            excel_hits=weak_hits or _row_amount_hits(group, cands),
         ),
         3,
     )
+
+
+def _equality_hits(
+    group: InvoiceGroup, cands: FieldCandidates, analysis: AmountAnalysis, credit_ok: bool
+) -> tuple[ExcelHit, ...]:
+    """Ground every non-summand printing of the ledger Σ — where the keyed
+    amount came from, for the surface-both presentation. Sign-aware like the
+    ladder itself: the negated form counts only under credit markup. One hit
+    per printed amount (the `$`-joined and bare spans share a line+value)."""
+    expected = group.expected_total
+    hits: list[ExcelHit] = []
+    seen: set[tuple[int, int, Decimal]] = set()
+    for c in cands.amounts:
+        if not (c.value == expected or (credit_ok and c.value == -expected)):
+            continue
+        if (c.candidate.page, c.candidate.line_index) in analysis.summand_lines:
+            continue
+        key = (c.candidate.page, c.candidate.line_index, c.value)
+        if key in seen:
+            continue
+        seen.add(key)
+        hits.append(
+            ExcelHit(
+                c.candidate.page,
+                c.candidate.bbox,
+                f"the ledger amount ({expected:,.2f}) prints here as {c.value:,.2f}",
+            )
+        )
+    return tuple(hits[:5])
 
 
 def _row_amount_hits(group: InvoiceGroup, cands: FieldCandidates) -> tuple[ExcelHit, ...]:
@@ -285,7 +387,7 @@ def _subset_reconcile(
     best = matched[0]
     return FieldVerdict(
         "match",
-        0.9,
+        SUBSET_EVIDENCE_CONFIDENCE,
         f"pays {n} of {m} lines: {paid:,.2f} of {total_txt}",
         best.candidate.page,
         best.candidate.bbox,

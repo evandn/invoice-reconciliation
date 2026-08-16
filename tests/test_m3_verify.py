@@ -1,7 +1,10 @@
 """M3 acceptance tests T12–T14, T18–T24 (text-native scope) — spec §13.
 
 The session fixture verifies every digital-routed paired group in the corpus;
-tests assert the spec's exact measured counts.
+tests assert the spec's exact measured counts. Corpus-tally pins are scoped to
+the 26 spec-measured batches (2026-04-01 → 2026-07-07): `invoices/` also
+receives live batches after the §3 measurement date, and those get their own
+pinned fixtures instead of silently shifting the spec constants.
 """
 
 from decimal import Decimal
@@ -9,6 +12,18 @@ from decimal import Decimal
 import pytest
 
 from invoice_recon.verify import GroupResult
+
+SPEC_CORPUS_END = "07072026"  # last batch measured by spec §3 (2026-07-11)
+
+
+def _batch_key(gid: str) -> str:
+    batch = gid.split("/", 1)[0]  # MMDDYYYY → YYYYMMDD, orderable
+    return batch[4:] + batch[:4]
+
+
+def spec_corpus(results: dict[str, GroupResult]) -> dict[str, GroupResult]:
+    end = _batch_key(SPEC_CORPUS_END + "/")
+    return {gid: r for gid, r in results.items() if _batch_key(gid) <= end}
 
 
 def _amount_steps(results: dict[str, GroupResult]) -> dict[int | None, int]:
@@ -18,16 +33,25 @@ def _amount_steps(results: dict[str, GroupResult]) -> dict[int | None, int]:
     return counts
 
 
-# T12 — Amount ladder step 1: group Σ printed verbatim in 1,198 digital groups
-# (of 1,208 text-native = 1,206 digital + 2 garbled; the 8 HGR subset cases
-# resolve at step 2, the garbled pair is M4's problem).
+# T12 — Amount ladder step 1: the ledger Σ equals the document's own
+# assigned amount due in 1,187 digital groups (of 1,208 text-native = 1,206
+# digital + 2 garbled; the garbled pair is M4's problem). The arithmetic-role
+# assigner (ADR 0019) resolves the residue: 13 groups are verified mismatches
+# (the assigned total confidently differs — the HGR keying-error class), and
+# 6 surface both amounts for a human (the ledger Σ prints as a non-summand
+# value — Athens' CURRENT CHARGES, a keyed pre-tax subtotal). The
+# spec's original 1,198 was equality-anywhere and absorbed 14 of these
+# (§3.5 note — the amount twin of §3.4's McKinstry invoice-# note).
 
 
 def test_t12_group_sum_found_at_step_1(corpus_results: dict[str, GroupResult]) -> None:
-    assert len(corpus_results) == 1206  # digital-routed paired groups
-    steps = _amount_steps(corpus_results)
-    assert steps.get(1) == 1198
-    assert steps.get(2) == 8  # every step-1 miss resolves at step 2 (T13)
+    spec = spec_corpus(corpus_results)
+    assert len(spec) == 1206  # digital-routed paired groups
+    steps = _amount_steps(spec)
+    assert steps.get(1) == 1187
+    assert steps.get(3) == 13  # verified mismatches (ADR 0019)
+    assert steps.get(None) == 6  # surface-both reviews
+    assert steps.get(2) is None  # subset evidence only backs weak assigners
 
 
 def test_t12_otis_split_aggregates(corpus_results: dict[str, GroupResult]) -> None:
@@ -44,24 +68,148 @@ def test_t12_rubicon_chain(corpus_results: dict[str, GroupResult]) -> None:
     assert rub.amount_ladder_step == 1
 
 
-# T13 — Ladder step 2 (subset billing): HGR 109680 pays 7 of 12 lines;
-# 109701 41/41; none reported as mismatch.
+# T13 — HGR keying errors are verified mismatches (ADR 0018/0019): the
+# assigned total confidently differs, the printed total is the extracted
+# value, and the subset reconciliation rides along as the explanation of
+# what the rows do pay.
 
 
-def test_t13_hgr_subset_cases(corpus_results: dict[str, GroupResult]) -> None:
+def test_t13_hgr_keying_errors_are_mismatches(
+    corpus_results: dict[str, GroupResult],
+) -> None:
     r109680 = corpus_results["04172026/AGR/109680"]
-    assert r109680.verdicts["amount"].verdict == "match"
-    assert r109680.amount_ladder_step == 2
-    assert "7" in r109680.verdicts["amount"].detail  # pays 7 of 12 lines
-    assert "4,165.00" in r109680.verdicts["amount"].detail
+    assert r109680.verdicts["amount"].verdict == "mismatch"
+    assert r109680.amount_ladder_step == 3
+    assert "printed total 7140.00 != group sum 4165" in r109680.verdicts["amount"].detail
+    assert "pays 7 of 12 lines" in r109680.verdicts["amount"].detail
+    assert r109680.verdicts["amount"].text == "$7,140.00"
+    assert r109680.triage == "verified-mismatch"
 
     r109701 = corpus_results["05082026/SLF/109701"]
-    assert r109701.amount_ladder_step == 2
-    assert r109701.verdicts["amount"].verdict == "match"
+    assert r109701.verdicts["amount"].verdict == "mismatch"
+    assert "24990.00" in r109701.verdicts["amount"].detail
 
-    step2 = [r for r in corpus_results.values() if r.amount_ladder_step == 2]
-    assert len(step2) == 8
-    assert all(r.verdicts["amount"].verdict == "match" for r in step2)
+    mismatches = [
+        r
+        for r in spec_corpus(corpus_results).values()
+        if r.verdicts["amount"].verdict == "mismatch"
+    ]
+    assert len(mismatches) == 13
+    assert all(r.payee_code == "hod001" for r in mismatches)  # all HGR
+    assert all(r.verdicts["amount"].bbox is not None for r in mismatches)
+
+
+# Surface-both (§4 Stage 5: "never pick by Excel; surface both") — the
+# ledger Σ prints on the document as a non-summand value, so neither a
+# match nor a mismatch is honest; both amounts ground for a human.
+
+
+def test_surface_both_reviews(corpus_results: dict[str, GroupResult]) -> None:
+    # Athens statement: ledger keyed CURRENT CHARGES; the statement's
+    # TOTAL AMOUNT DUE (after payments/credits) differs.
+    athens = corpus_results["04142026/ARE/21471527"]
+    assert athens.expected_total == Decimal("564.94")
+    assert athens.verdicts["amount"].verdict == "unverified"
+    assert "surfacing both" in athens.verdicts["amount"].detail
+    assert "497.60" in athens.verdicts["amount"].detail
+    assert athens.verdicts["amount"].excel_hits  # the keyed amount, grounded
+    assert athens.triage == "couldnt-verify"
+
+    # Cahills: ledger keyed the pre-tax 500.00; printed total is 550.50.
+    cahills = corpus_results["05152026/AFI/26-1354"]
+    assert cahills.verdicts["amount"].verdict == "unverified"
+    assert "550.50" in cahills.verdicts["amount"].detail
+
+    surfaced = [
+        r
+        for r in spec_corpus(corpus_results).values()
+        if r.verdicts["amount"].verdict == "unverified"
+        and "surfacing both" in r.verdicts["amount"].detail
+    ]
+    assert len(surfaced) == 6
+    assert all(r.triage == "couldnt-verify" for r in surfaced)
+
+
+def test_amount_assigner_hard_layouts(corpus_results: dict[str, GroupResult]) -> None:
+    """Layouts the bottom-most-labeled heuristic got wrong, now decided by
+    document arithmetic (ADR 0019)."""
+    # Olsen: the real totals print as 'Material Subtotal' / an unlabeled
+    # grand line while a 'Total'-column line item carries the only positive
+    # label — the assigner abstains and role-gated equality verifies.
+    for gid, triage in (
+        ("05272026/AGR/26-1220", "verified"),
+        ("05272026/AGR/26-1220.", "couldnt-verify"),  # deep punct id tier
+        ("05212026/ARE/26-1196", "verified"),
+    ):
+        r = corpus_results[gid]
+        assert r.amount_ladder_step == 1
+        assert r.verdicts["amount"].verdict == "match"
+        assert r.triage == triage, gid
+
+    # McKinstry: subtotal + tax = Invoice Total on page 1 beats the pre-tax
+    # 'Grand Total' that ends the page-2 detail sheet.
+    mck = corpus_results["06092026/SWF/10329529"]
+    assert mck.verdicts["amount"].verdict == "match"
+    assert mck.expected_total == Decimal("1998.36")
+
+    # R&H: Total Due − Payment = Balance Due; the balance is the amount owed
+    # and equals the ledger (the subtraction chain).
+    rh = corpus_results["06092026/SWF/72406228(2)"]
+    assert rh.verdicts["amount"].verdict == "match"
+    assert rh.verdicts["amount"].confidence == 0.98
+    assert rh.expected_total == Decimal("9848.53")
+
+    # Label-less layouts (WSF): the line-sum column proves the bare total,
+    # upgrading the old uncorroborated 0.95 to a labeled-grade 0.98.
+    wsf = corpus_results["06112026/SLF/WSF777670"]
+    assert wsf.verdicts["amount"].verdict == "match"
+    assert wsf.verdicts["amount"].confidence == 0.98
+
+    # San Diego Elevator: TOTAL / APPLIED PAYMENTS $0.00 / BALANCE REMAINING
+    # stack — the zero-payments line must never win the slot.
+    sd = corpus_results["06022026/ARE/7102921"]
+    assert sd.expected_total == Decimal("800.00")
+    assert sd.verdicts["amount"].verdict == "match"
+
+    # Blue Knight: the page-2 per-shift table under a `Total` column header
+    # must not outrank page 1's AMOUNT DUE.
+    bk = corpus_results["06092026/ARE/14268"]
+    assert bk.expected_total == Decimal("3400.00")
+    assert bk.verdicts["amount"].verdict == "match"
+
+    # The 5-page statement bundle: the recurring monthly total wins by
+    # repetition over one month's larger total.
+    bundle = corpus_results["04172026/SLF/96681"]
+    assert bundle.expected_total == Decimal("683.00")
+    assert bundle.verdicts["amount"].verdict == "match"
+    assert bundle.triage == "verified"
+
+
+def test_amount_guard_new_batch_fixtures(
+    corpus_results: dict[str, GroupResult],
+) -> None:
+    """Batch 08072026 — the keying errors AP confirmed, plus Sebert, whose
+    `Total:` line must survive the `Fuel Surcharge` line stacked above it
+    and whose `Sub-Total` must not read as a positive label."""
+    r109813 = corpus_results["08072026/ARE/109813"]
+    assert r109813.expected_total == Decimal("595.00")
+    assert r109813.verdicts["amount"].verdict == "mismatch"
+    assert r109813.verdicts["amount"].text == "$4,165.00"
+    assert "pays 1 of 7 lines" in r109813.verdicts["amount"].detail
+    assert r109813.triage == "verified-mismatch"
+
+    for gid, total in (("08072026/SWF/109807", "1190.00"), ("08072026/SWF/109808", "4165.00")):
+        r = corpus_results[gid]
+        assert r.expected_total == Decimal("595.00")
+        assert r.verdicts["amount"].verdict == "mismatch"
+        assert total in r.verdicts["amount"].detail
+        assert r.triage == "verified-mismatch"
+
+    sebert = corpus_results["08072026/ARE/S621767"]
+    assert sebert.expected_total == Decimal("1814.80")
+    assert sebert.amount_ladder_step == 1
+    assert sebert.verdicts["amount"].verdict == "match"
+    assert sebert.verdicts["amount"].confidence == 0.98  # labeled `Total:` hit
 
 
 # T14 — Credit memo: −6,225.18 parses, groups, verifies — no sign-related

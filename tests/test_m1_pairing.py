@@ -5,6 +5,8 @@ from decimal import Decimal
 from invoice_recon.ledger import FolderLedger
 from invoice_recon.pairing import GroupPairing, PairingReport, pair_folder
 
+from conftest import is_spec_batch
+
 
 def _pdf_base(pairing: GroupPairing) -> str:
     assert pairing.pdf is not None
@@ -26,7 +28,7 @@ def test_t6_all_pdfs_pair_uniquely(corpus_reports: list[PairingReport]) -> None:
         assert report.orphan_pdfs == (), (report.batch, report.entity, report.orphan_pdfs)
         assert report.orphan_groups == (), (report.batch, report.entity, report.orphan_groups)
         assert report.hard_failures == (), (report.batch, report.entity, report.hard_failures)
-    pairings = [g for r in corpus_reports for g in r.groups]
+    pairings = [g for r in corpus_reports if is_spec_batch(r.batch) for g in r.groups]
     assert len(pairings) == 1266
     pdfs = [g.pdf for g in pairings]
     assert len(set(pdfs)) == 1266  # strictly 1:1
@@ -55,7 +57,7 @@ def test_t6_uppercase_pdf_extension_pairs(corpus_reports: list[PairingReport]) -
 
 
 def test_t7_tier_totals(corpus_reports: list[PairingReport]) -> None:
-    pairings = [g for r in corpus_reports for g in r.groups]
+    pairings = [g for r in corpus_reports if is_spec_batch(r.batch) for g in r.groups]
     tiers = {t: sum(1 for g in pairings if g.tier == t) for t in ("exact", "punct")}
     assert tiers["exact"] == 1265
     assert tiers["punct"] == 1

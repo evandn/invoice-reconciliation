@@ -60,11 +60,25 @@ BANK_ANTI = _compile(
 AMOUNT_POSITIVE = _compile(
     [
         "amount due", "balance due", "total invoice", "total amount",
-        "total due", "amount owed", "total",
+        "total due", "amount owed", "pay this amount", "please pay", "total",
     ]
 )
+# The subset that names the amount owed outright — the document telling the
+# payer what to pay, which outranks bare totals in assignment (ADR 0019).
+AMOUNT_STRONG = _compile(
+    [
+        "amount due", "balance due", "total due", "amount owed",
+        "total invoice", "total amount", "pay this amount", "please pay",
+    ]
+)
+# "sub total": normalize_context splits `Sub-Total` into two words, which
+# escapes the one-word form here while the bare `total` positive still fires
+# on it — the anti list must cover the normalized spelling too (Sebert).
 AMOUNT_ANTI = _compile(
-    ["subtotal", "sub-total", "payments to date", "tax", "rate", "unit price", "surcharge"]
+    [
+        "subtotal", "sub-total", "sub total", "payments to date", "tax",
+        "rate", "unit price", "surcharge",
+    ]
 )
 
 

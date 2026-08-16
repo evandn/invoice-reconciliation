@@ -111,12 +111,16 @@ def _corroborate(
     primary: Extraction,
     second: Extraction,
     region_agrees: Callable[[int, Bbox, str], bool] | None = None,
-) -> FieldVerdict:
+) -> tuple[FieldVerdict, bool]:
     """§8 reconciliation on the OCR route: two agreeing engines keep the OCR
     confidence; when they disagree, weight them — a near-certain primary read
-    of the ledger's own value stands, an unsure one is a human check."""
+    of the ledger's own value stands, an unsure one is a human check.
+    Returns the (possibly capped) verdict plus the raw agreement flag — the
+    confidence clamp means agreement can no longer be inferred from the
+    confidence value (a 0.85-capped subset landing reads the same either
+    way), so evidence reporting needs the flag itself."""
     if verdict.verdict != "match" or verdict.page is None:
-        return verdict
+        return verdict, False
     ocr_conf = _conf_at(primary, verdict.page, verdict.bbox)
     agrees = _second_engine_agrees(value_text, verdict.page, second)
     # Full-page OCR is coarse — a total the second engine dropped page-wide can
@@ -126,7 +130,12 @@ def _corroborate(
     if not agrees and region_agrees is not None and verdict.bbox is not None:
         agrees = region_agrees(verdict.page, verdict.bbox, value_text)
     if agrees:
-        confidence = min(0.999, ocr_conf) if ocr_conf else verdict.confidence
+        # Corroboration may never LIFT a verdict above its semantic cap: the
+        # ladder's own confidence (0.85 subset evidence, 0.95 unlabeled,
+        # 0.98 labeled) encodes assignment certainty that two agreeing OCR
+        # engines cannot add to — without the clamp, a sub-band subset
+        # landing would ride a 0.99 OCR read back over the verified band.
+        confidence = min(verdict.confidence, ocr_conf) if ocr_conf else verdict.confidence
     elif ocr_conf >= VERIFIED_BAND and ocr_conf >= _conf_at(second, verdict.page, verdict.bbox):
         # Disagreement, but weight by confidence rather than let the weaker
         # engine veto: the primary read the ledger's exact value more
@@ -139,7 +148,7 @@ def _corroborate(
         # The primary is itself unsure (or the dissenter is the more confident
         # reader) — a genuine single-source human check.
         confidence = min(verdict.confidence, ocr_conf or _SINGLE_SOURCE_CAP, _SINGLE_SOURCE_CAP)
-    return replace(verdict, confidence=confidence)
+    return replace(verdict, confidence=confidence), agrees
 
 
 def _locate_portions(
@@ -195,9 +204,13 @@ def verify_scanned_group(
 
     cands = FieldCandidates(primary)
     amount, ladder_step = _verify_amount(group, cands)
-    amount = _corroborate(amount, f"{group.expected_total:.2f}", primary, second, region_agrees)
+    amount, amount_agrees = _corroborate(
+        amount, f"{group.expected_total:.2f}", primary, second, region_agrees
+    )
     invoice_no = _verify_invoice_no(group, cands)
-    invoice_no = _corroborate(invoice_no, group.invoice_no_raw, primary, second, region_agrees)
+    invoice_no, invoice_agrees = _corroborate(
+        invoice_no, group.invoice_no_raw, primary, second, region_agrees
+    )
     date = _verify_date(group, cands, invoice_no.bbox, invoice_no.page)
     if date.verdict == "mismatch":
         # An OCR-only date mismatch may be a misread glyph (5-22 vs 5-27).
@@ -243,8 +256,8 @@ def verify_scanned_group(
         evidence={
             "portions": _locate_portions(group, cands) if len(group.rows) > 1 else [],
             "readers_agree": {
-                "amount": amount.confidence > _SINGLE_SOURCE_CAP,
-                "invoice_no": invoice_no.confidence > _SINGLE_SOURCE_CAP,
+                "amount": amount_agrees,
+                "invoice_no": invoice_agrees,
             },
             "grounded": {k: v.bbox is not None for k, v in verdicts.items()},
             "vendor_candidates": vendor_candidates(aliases, cands),

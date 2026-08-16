@@ -6,13 +6,16 @@ from decimal import Decimal
 from invoice_recon.ledger import FolderLedger
 from invoice_recon.zipwalk import Batch
 
+from conftest import is_spec_batch
+
 # T1 — Ingest all 26 zips: 129 folders, 132 workbooks, 1,603 rows, 1,266 PDFs;
 # entities {AFI, AGR, ARE, SLF, SWF, KWF} parsed from folder names.
 
 
 def test_t1_batch_and_folder_counts(corpus_batches: list[Batch]) -> None:
-    assert len(corpus_batches) == 26
-    folders = [f for b in corpus_batches for f in b.folders]
+    spec = [b for b in corpus_batches if is_spec_batch(b.batch_date)]
+    assert len(spec) == 26
+    folders = [f for b in spec for f in b.folders]
     assert len(folders) == 129
     assert sum(len(f.xlsx_names) for f in folders) == 132
     assert sum(len(f.pdf_names) for f in folders) == 1266
@@ -29,7 +32,8 @@ def test_t1_every_folder_has_at_least_one_workbook(
 
 
 def test_t1_ledger_row_count(corpus_ledgers: dict[str, FolderLedger]) -> None:
-    assert sum(len(led.rows) for led in corpus_ledgers.values()) == 1603
+    spec = [led for key, led in corpus_ledgers.items() if is_spec_batch(key[:8])]
+    assert sum(len(led.rows) for led in spec) == 1603
 
 
 # T3 — Header parse: columns by name including None at I/O/P, all 132 workbooks;
@@ -37,8 +41,15 @@ def test_t1_ledger_row_count(corpus_ledgers: dict[str, FolderLedger]) -> None:
 
 
 def test_t3_headers_and_total_row(corpus_ledgers: dict[str, FolderLedger]) -> None:
+    spec_wbs = [
+        wb
+        for key, led in corpus_ledgers.items()
+        if is_spec_batch(key[:8])
+        for wb in led.workbooks
+    ]
+    assert len(spec_wbs) == 132
+    # The structural invariants must hold for every batch, live ones included.
     workbooks = [wb for led in corpus_ledgers.values() for wb in led.workbooks]
-    assert len(workbooks) == 132
     for wb in workbooks:
         # Exactly one row satisfied the compound Total condition and was dropped.
         assert wb.total_row_idx is not None, f"{wb.workbook}: no Total row found"
@@ -65,8 +76,14 @@ def test_t3_typed_fields(corpus_ledgers: dict[str, FolderLedger]) -> None:
 
 
 def test_t4_checksums_to_the_cent(corpus_ledgers: dict[str, FolderLedger]) -> None:
+    spec_checks = [
+        wb.checksum
+        for key, led in corpus_ledgers.items()
+        if is_spec_batch(key[:8])
+        for wb in led.workbooks
+    ]
+    assert len(spec_checks) == 132
     checks = [wb.checksum for led in corpus_ledgers.values() for wb in led.workbooks]
-    assert len(checks) == 132
     bad = [c.workbook for c in checks if not c.ok]
     assert bad == [], f"cent-level checksum failures: {bad}"
     no_formula = [c.workbook for c in checks if not c.formula_ok]
@@ -77,7 +94,11 @@ def test_t4_exact_decimal_fails_on_exactly_22_primaries(
     corpus_ledgers: dict[str, FolderLedger],
 ) -> None:
     primaries = [
-        wb for led in corpus_ledgers.values() for wb in led.workbooks if not wb.is_supplement
+        wb
+        for key, led in corpus_ledgers.items()
+        if is_spec_batch(key[:8])
+        for wb in led.workbooks
+        if not wb.is_supplement
     ]
     assert len(primaries) == 129
     inexact = [wb for wb in primaries if not wb.checksum.exact]
