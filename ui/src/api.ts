@@ -9,7 +9,7 @@ export interface JobStatus {
   state: "queued" | "processing" | "done" | "error";
   done: number;
   total: number;
-  blocked_folders?: number;
+  unmatched_pdfs?: number; // PDFs with no ledger record (surfaced, never blocking)
   error?: string | null;
 }
 
@@ -24,6 +24,7 @@ export interface SourceFolder {
   pdfs: number;
   workbooks: number;
   counts: StateCounts | null;
+  unmatched_pdfs: number; // PDFs in this folder with no matching ledger record
 }
 
 export interface Source {
@@ -70,6 +71,10 @@ export interface GroupResult {
     readers_agree?: Record<string, boolean>;
     vendor_candidates?: VendorCandidate[];
     portions?: [string, Bbox | null][];
+    // Present when the PDF was found by the guess tier — by content (ADR
+    // 0020): true while verification finds the full ledger invoice number.
+    pairing_tier?: "guess";
+    guess_confirmed?: boolean;
   };
 }
 
@@ -91,10 +96,18 @@ export interface GroupRow {
   payee_code: string;
   pdf: string | null;
   pdf_name: string | null;
-  tier: "exact" | "punct" | "none";
+  // exact/punct: the Invoice # ends the file name; guess: the file name
+  // doesn't match, but the PDF prints the full number and its amount or
+  // vendor agrees (found by content) — ADR 0020.
+  tier: "exact" | "punct" | "guess" | "none";
+  // Verified on its own: has a PDF and its ledger rows agree (ADR 0020).
+  verifiable: boolean;
   excel: { date: string; vendor: string; invoice_no: string; amount: string };
   rows: LedgerRowPayload[];
   result: GroupResult | null;
+  // Another record whose full number this PDF prints instead of this one's —
+  // the two files may be swapped (a hint only; ADR 0020).
+  may_belong_to: string | null;
 }
 
 export interface FolderPayload {
@@ -105,9 +118,10 @@ export interface FolderPayload {
     checksums: { workbook: string; ok: boolean; expected: string; cached: string }[];
     orphan_pdfs: string[];
     orphan_groups: string[];
-    hard_failures: string[];
+    hard_failures: string[]; // several-PDF records excluded: see multi_pdf_groups
+    multi_pdf_groups: { invoice_no: string; pdfs: string[] }[]; // records claimed by >1 PDF
     warnings: { code: string; message: string }[];
-    blocking: boolean;
+    needs_attention: boolean; // surfaced for a human; never stops verification
   };
   groups: GroupRow[];
 }

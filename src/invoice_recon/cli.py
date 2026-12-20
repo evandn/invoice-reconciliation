@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     preflight = sub.add_parser(
         "preflight",
-        help="blocking pre-flight report per batch (spec §4 Stage 0.6): pairing, "
+        help="pre-flight report per batch (spec §4 Stage 0.6, ADR 0020): pairing, "
         "orphans, checksums, cross-batch duplicates",
     )
     preflight.add_argument("paths", nargs="+", type=Path)
@@ -114,11 +114,15 @@ def main(argv: list[str] | None = None) -> int:
             f"{summary.batches} batches, {summary.groups} groups: "
             f"{summary.verified} verified, {summary.verified_mismatch} mismatches, "
             f"{summary.couldnt_verify} for review "
-            f"({summary.resumed} resumed, {summary.blocked_folders} blocked folders)"
+            f"({summary.resumed} resumed, {summary.unmatched_pdfs} unmatched PDFs, "
+            f"{summary.unpaired_groups} groups not verified)"
         )
         for gid in summary.mismatched_groups:
             print(f"  MISMATCH: {gid}")
-        return 1 if summary.blocked_folders or summary.duplicate_flags else 0
+        needs_attention = (
+            summary.unmatched_pdfs or summary.unpaired_groups or summary.duplicate_flags
+        )
+        return 1 if needs_attention else 0
     if args.command == "serve":
         import uvicorn
 
@@ -136,11 +140,11 @@ def main(argv: list[str] | None = None) -> int:
 def _run_preflight(zips: list[Path], *, emit_json: bool, state: Path | None) -> int:
     reports = chronological([r for z in zips for r in preflight_zip(z)])
     store = DuplicateStore(state)
-    blocked = False
+    attention = False
     payload = []
     for report in reports:
         duplicate_flags = record_duplicates(report, store)
-        blocked = blocked or report.blocking or bool(duplicate_flags)
+        attention = attention or report.needs_attention or bool(duplicate_flags)
         if emit_json:
             payload.append(report_to_dict(report) | {"duplicate_flags": duplicate_flags})
         else:
@@ -149,7 +153,7 @@ def _run_preflight(zips: list[Path], *, emit_json: bool, state: Path | None) -> 
         print(json.dumps(payload, indent=1))
     if state is not None:
         store.save()
-    return 1 if blocked else 0
+    return 1 if attention else 0
 
 
 if __name__ == "__main__":

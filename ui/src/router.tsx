@@ -1,6 +1,8 @@
 // Single-view app, code-defined route. Selection lives in typed search
 // params — every review position is a deep-linkable, refresh-proof URL:
 //   /?b=04212026&e=SLF&g=04212026%2FSLF%2F47%20-%202250408&f=date
+// A PDF opened from a folder notice (unmatched, or one of several matching a
+// record) is its own position: ?p=<zip member>.
 import {
   createRootRoute,
   createRouter,
@@ -13,6 +15,7 @@ export interface AppSearch {
   e?: string; // entity
   g?: string; // group id
   f?: Field; // active field
+  p?: string; // PDF opened from a folder notice (zip member)
 }
 
 const str = (v: unknown): string | undefined =>
@@ -25,6 +28,7 @@ export const rootRoute = createRootRoute({
     e: str(search.e),
     g: str(search.g),
     f: FIELDS.includes(search.f as Field) ? (search.f as Field) : undefined,
+    p: str(search.p),
   }),
 });
 

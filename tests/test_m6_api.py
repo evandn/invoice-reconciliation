@@ -73,12 +73,15 @@ def test_sources_lists_folders_and_settles_done(api: TestClient) -> None:
     # Two-state counts: match requires triage verified AND vendor matched.
     assert set(are["counts"]) == {"match", "review"}
     assert are["counts"]["match"] + are["counts"]["review"] == are["pdfs"]
+    assert are["unmatched_pdfs"] == 0
 
 
 def test_folder_rows_merge_excel_and_extracted(api: TestClient) -> None:
     _wait_done(api)
     payload = api.get(f"/api/folder/{BATCH}/ARE").json()
-    assert payload["preflight"]["blocking"] is False
+    assert payload["preflight"]["needs_attention"] is False
+    assert payload["preflight"]["orphan_pdfs"] == []
+    assert all(g["verifiable"] for g in payload["groups"])
     assert payload["preflight"]["hard_failures"] == []
 
     memo = _memo_group(api)

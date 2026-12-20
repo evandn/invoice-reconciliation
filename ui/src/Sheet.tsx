@@ -42,6 +42,7 @@ import {
   money,
   normalizedExtracted,
 } from "./api";
+import { FolderNotices, guessState, RecordNotice, severalPdfsOf } from "./Unmatched";
 
 // The UI knows two states: a cell/row either matches or needs review
 // (mismatched OR not found — both mean a human looks). The pipeline's
@@ -59,6 +60,8 @@ interface Props {
   onSelect: (group: GroupRow, field: Field | null) => void;
   onVisibleChange: (ids: string[]) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
+  selectedPdf: string | null; // unmatched PDF open in the viewer
+  onSelectPdf: (member: string) => void;
 }
 
 // Column widths follow FIELDS order: Invoice #, Invoice Date, Amount, Vendor.
@@ -100,13 +103,26 @@ function cellNeedsReview(verdict: { verdict: string; confidence: number } | unde
 }
 
 function stateOf(group: GroupRow): SheetState {
+  // A record the pipeline can't verify (no PDF, or rows that disagree) needs
+  // a human now — it will never get a result (ADR 0020).
+  if (!group.verifiable) return "review";
   if (!group.result) return "pending";
   // Any red cell means the row needs a human — including vendor, which the
   // pipeline's triage deliberately treats as a soft flag.
   const clean =
     group.result.triage === "verified" &&
-    !cellNeedsReview(group.result.verdicts.vendor);
+    !cellNeedsReview(group.result.verdicts.vendor) &&
+    guessState(group) !== "unconfirmed";
   return clean ? "match" : "review";
+}
+
+/** Number cell of a record whose guessed PDF doesn't print its number reads
+ * red even when a deep tier matched (e.g. INV stripped) — the file is
+ * unproven. */
+function fieldNeedsReview(group: GroupRow, field: Field): boolean {
+  const verdict = group.result?.verdicts[field];
+  if (field === "invoice_no" && guessState(group) === "unconfirmed") return true;
+  return cellNeedsReview(verdict);
 }
 
 // Minimal ink: review rows get a thin red left edge; matched rows carry no
@@ -124,26 +140,6 @@ const ROW_EDGE: Record<SheetState, string> = {
 const REVIEW_CELL = "text-red-700";
 const PENDING_CELL = "text-muted-foreground/60";
 
-function PreflightBanner({ payload }: { payload: FolderPayload }) {
-  const p = payload.preflight;
-  const badChecksums = p.checksums.filter((c) => !c.ok);
-  const issues = [
-    ...p.hard_failures,
-    ...p.orphan_pdfs.map((o) => `orphan PDF: ${o.split("/").pop()}`),
-    ...p.orphan_groups.map((o) => `no PDF for invoice ${o}`),
-    ...badChecksums.map((c) => `checksum failed: ${c.workbook}`),
-  ];
-  if (issues.length === 0) return null;
-  return (
-    <div
-      className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12px] text-destructive"
-      role="alert"
-    >
-      ⛔ {issues.join(" · ")}
-    </div>
-  );
-}
-
 export function Sheet({
   payload,
   sourceName,
@@ -154,6 +150,8 @@ export function Sheet({
   onSelect,
   onVisibleChange,
   searchRef,
+  selectedPdf,
+  onSelectPdf,
 }: Props) {
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState<StateFilter>("all");
@@ -261,7 +259,7 @@ export function Sheet({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PreflightBanner payload={payload} />
+      <FolderNotices payload={payload} selectedPdf={selectedPdf} onSelectPdf={onSelectPdf} />
       {jobError && (
         <div
           className="border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-[12px] text-destructive"
@@ -412,9 +410,11 @@ export function Sheet({
                       <Hint
                         key={field}
                         tip={
-                          group.result == null
+                          !group.verifiable
+                            ? "Not checked against a PDF — see the note under this invoice"
+                            : group.result == null
                             ? "Still checking this invoice…"
-                            : cellNeedsReview(verdict)
+                            : fieldNeedsReview(group, field)
                               ? "Needs your review — click to see why"
                               : "Confirmed against the invoice — click to see the evidence"
                         }
@@ -472,29 +472,34 @@ export function Sheet({
                             group.excel[field]
                           )}
                         </div>
-                        <div
-                          className={cn(
-                            "break-words px-2.5 pb-1.5 pt-0.5 text-[13px] text-muted-foreground",
-                            group.result == null
-                              ? PENDING_CELL
-                              : cellNeedsReview(verdict) && REVIEW_CELL,
-                          )}
-                        >
-                          {(() => {
-                            if (group.result == null) return "…";
-                            const normalized = verdict
-                              ? normalizedExtracted(field, group.excel[field], verdict)
-                              : null;
-                            if (normalized == null)
-                              return group.pdf == null ? "NO PDF" : "NOT FOUND";
-                            return field === "amount" && /^-?\d+(\.\d+)?$/.test(normalized)
-                              ? money(normalized)
-                              : normalized;
-                          })()}
-                        </div>
+                        {/* Extracted line — absent for a record that is never
+                            checked against a PDF; its note says why. */}
+                        {group.verifiable && (
+                          <div
+                            className={cn(
+                              "break-words px-2.5 pb-1.5 pt-0.5 text-[13px] text-muted-foreground",
+                              group.result == null
+                                ? PENDING_CELL
+                                : fieldNeedsReview(group, field) && REVIEW_CELL,
+                            )}
+                          >
+                            {(() => {
+                              if (group.result == null) return "…";
+                              const normalized = verdict
+                                ? normalizedExtracted(field, group.excel[field], verdict)
+                                : null;
+                              if (normalized == null)
+                                return "NOT FOUND";
+                              return field === "amount" && /^-?\d+(\.\d+)?$/.test(normalized)
+                                ? money(normalized)
+                                : normalized;
+                            })()}
+                          </div>
+                        )}
                       </Hint>
                     );
                   })}
+                  <RecordNotice group={group} severalPdfs={severalPdfsOf(group, payload) != null} />
                 </div>
                 {isExpanded && (
                   <div className="border-t bg-muted/40 py-1 pl-6 pr-3 text-xs text-muted-foreground">

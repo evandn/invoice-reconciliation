@@ -1,5 +1,6 @@
 """Pre-flight assembly: pair every folder in a batch, run the duplicate check,
-and render the blocking report (spec §4 Stage 0.6–0.7)."""
+and render the report (spec §4 Stage 0.6–0.7, amended by ADR 0020: problems
+are surfaced for a human but no longer stop verification)."""
 
 from __future__ import annotations
 
@@ -45,17 +46,28 @@ def chronological(reports: list[PairingReport]) -> list[PairingReport]:
 
 def summarize(report: PairingReport, duplicate_flags: list[str]) -> str:
     paired = sum(1 for g in report.groups if g.pdf is not None)
-    tiers = {t: sum(1 for g in report.groups if g.tier == t) for t in ("exact", "punct")}
-    # Duplicates flag for a human but are not a §4 Stage 0.6 blocking condition.
-    status = "BLOCKED" if report.blocking else ("flagged" if duplicate_flags else "ok")
+    tiers = {
+        t: sum(1 for g in report.groups if g.tier == t) for t in ("exact", "punct", "guess")
+    }
+    status = (
+        "NEEDS ATTENTION"
+        if report.needs_attention
+        else ("flagged" if duplicate_flags else "ok")
+    )
     lines = [
         f"{report.batch} {report.entity}: {status} — {paired}/{len(report.groups)} "
-        f"groups paired (exact {tiers['exact']}, punct {tiers['punct']}), "
+        f"groups paired (exact {tiers['exact']}, punct {tiers['punct']}, "
+        f"guess {tiers['guess']}), "
         f"{len(report.orphan_pdfs)} orphan PDFs, {len(report.hard_failures)} hard failures"
     ]
     lines.extend(f"  HARD: {h}" for h in report.hard_failures)
     lines.extend(f"  ORPHAN PDF: {o}" for o in report.orphan_pdfs)
     lines.extend(f"  ORPHAN GROUP: {o}" for o in report.orphan_groups)
+    lines.extend(
+        f"  GUESSED PDF: {g.invoice_no_raw} -> {g.pdf}"
+        for g in report.groups
+        if g.tier == "guess"
+    )
     lines.extend(f"  DUP: {d}" for d in duplicate_flags)
     lines.extend(f"  warn[{w.code}]: {w.message}" for w in report.warnings)
     return "\n".join(lines)

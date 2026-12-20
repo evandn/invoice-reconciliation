@@ -1,7 +1,7 @@
 # 0018 — Amount equality guard; subset reconciliation is evidence, not a verdict
 
 Date: 2026-08-16
-Status: accepted
+Status: accepted — amended by ADR 0019: the ladder now compares against an arithmetic-role assignment; T12/T13 constants are re-pinned there.
 
 ## Context
 

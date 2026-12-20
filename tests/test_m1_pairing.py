@@ -58,9 +58,12 @@ def test_t6_uppercase_pdf_extension_pairs(corpus_reports: list[PairingReport]) -
 
 def test_t7_tier_totals(corpus_reports: list[PairingReport]) -> None:
     pairings = [g for r in corpus_reports if is_spec_batch(r.batch) for g in r.groups]
-    tiers = {t: sum(1 for g in pairings if g.tier == t) for t in ("exact", "punct")}
+    tiers = {
+        t: sum(1 for g in pairings if g.tier == t) for t in ("exact", "punct", "guess")
+    }
     assert tiers["exact"] == 1265
     assert tiers["punct"] == 1
+    assert tiers["guess"] == 0  # ADR 0020's guess tier never fires on a clean corpus
 
 
 def test_t7_glass_masters_pairs_at_punct_tier(

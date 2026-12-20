@@ -28,7 +28,8 @@ def test_t28_headless_run_no_egress(
     assert summary.batches == 26
     assert summary.folders == 129
     assert summary.groups == 1266
-    assert summary.blocked_folders == 0
+    assert summary.unmatched_pdfs == 0
+    assert summary.unpaired_groups == 0
     assert summary.duplicate_flags == 0
     assert summary.verified + summary.verified_mismatch + summary.couldnt_verify == 1266
     # The residue is small and every mismatch is a real, grounded discrepancy

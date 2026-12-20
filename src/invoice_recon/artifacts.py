@@ -66,14 +66,47 @@ class ArtifactStore:
         payload = asdict(result) | {"_artifact_version": ARTIFACT_VERSION}
         atomic_write_text(path, json.dumps(payload, indent=1, default=_encode))
 
-    def load_result_raw(self, batch: str, entity: str, sha: str) -> dict[str, Any] | None:
+    def load_result_raw(
+        self, batch: str, entity: str, sha: str, group_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The stored result for this PDF. With ``group_id``, only if it was
+        verified *for that group* — a PDF can move to another record between
+        runs (a content-matched swap, ADR 0020); then it re-verifies."""
         path = self._path("result", batch, entity, sha)
         if not path.exists():
             return None
         data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
         if data.get("_artifact_version") != ARTIFACT_VERSION:
             return None  # stale semantics — caller re-verifies
+        if group_id is not None and data.get("group_id") != group_id:
+            return None
         return data
+
+
+    # -- tier-3 content pairs (ADR 0020) ------------------------------------
+    # One file per folder. The fingerprint covers the leftover records and
+    # PDFs (and ARTIFACT_VERSION), so a changed folder recomputes.
+
+    def _content_pairs_path(self, batch: str, entity: str) -> Path:
+        return self.root / batch / entity / "content-pairs.json"
+
+    def save_content_pairs(
+        self, batch: str, entity: str, fingerprint: str, pairs: dict[str, str]
+    ) -> None:
+        payload = {"fingerprint": fingerprint, "pairs": pairs}
+        atomic_write_text(self._content_pairs_path(batch, entity), json.dumps(payload, indent=1))
+
+    def load_content_pairs(
+        self, batch: str, entity: str, fingerprint: str
+    ) -> dict[str, str] | None:
+        path = self._content_pairs_path(batch, entity)
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("fingerprint") != fingerprint:
+            return None  # the folder changed since — recompute
+        pairs: dict[str, str] = data.get("pairs", {})
+        return pairs
 
 
 def _encode(value: object) -> str:

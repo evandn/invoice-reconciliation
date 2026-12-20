@@ -9,6 +9,7 @@ is never re-extracted (§5.3). Fully local — zero egress (§5.1, T28).
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 import zipfile
 from dataclasses import dataclass, field
@@ -16,11 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import ArtifactStore
+from .contentpair import resolve_content_pairs
 from .dupstore import DuplicateStore
 from .extract import extract_native, pdf_sha256
-from .ledger import load_folder_ledger
+from .invmatch import confirms_full_id
 from .ocrcache import OcrCache, OcrReader
-from .pairing import build_groups, pair_folder
+from .ledger import FolderLedger, load_folder_ledger
+from .pairing import PairingReport, build_groups, pair_folder
 from .preflight import record_duplicates
 from .render import RenderCache
 from .routing import classify_pdf
@@ -58,7 +61,8 @@ class RunSummary:
     verified: int = 0
     verified_mismatch: int = 0
     couldnt_verify: int = 0
-    blocked_folders: int = 0
+    unmatched_pdfs: int = 0  # PDFs with no ledger group (ADR 0020: surfaced, not blocking)
+    unpaired_groups: int = 0  # groups with no PDF, or not verifiable (rows disagree)
     duplicate_flags: int = 0
     resumed: int = 0  # groups skipped because their artifact already existed
     mismatched_groups: list[str] = field(default_factory=list)
@@ -113,9 +117,94 @@ def verify_paired_group(
     render_cache: RenderCache,
     ocr_cache: OcrCache,
     readers: tuple[Any, Any],
+    pairing_tier: str = "exact",
 ) -> GroupResult:
     """Route one paired group through the digital or scan verification path —
-    the single entry point shared by the CLI run and the review server."""
+    the single entry point shared by the CLI run and the review server.
+
+    A ``guess``-tier pairing (ADR 0020) is only as good as the PDF's own
+    number: unless the full ledger id is printed, the group can never be
+    ``verified`` — a human confirms the file."""
+    result = _verify_routed(
+        batch=batch,
+        entity=entity,
+        pdf_member=pdf_member,
+        invoice_no_raw=invoice_no_raw,
+        group=group,
+        pdf_bytes=pdf_bytes,
+        sha=sha,
+        aliases=aliases,
+        templates=templates,
+        render_cache=render_cache,
+        ocr_cache=ocr_cache,
+        readers=readers,
+    )
+    if pairing_tier != "guess":
+        return result
+    number = result.verdicts["invoice_no"]
+    confirmed = confirms_full_id(number.verdict, number.detail)
+    evidence = {**result.evidence, "pairing_tier": "guess", "guess_confirmed": confirmed}
+    triage = result.triage
+    if not confirmed and triage == "verified":
+        triage = "couldnt-verify"
+    return dataclasses.replace(result, evidence=evidence, triage=triage)
+
+
+def pair_with_content(
+    ledger: FolderLedger,
+    *,
+    artifacts: ArtifactStore,
+    aliases: dict[str, frozenset[str]],
+    templates: TemplateStore,
+    render_cache: RenderCache,
+    ocr_cache: OcrCache,
+    readers: tuple[Any, Any],
+) -> PairingReport:
+    """Tiers 1–2 by file name, then tier 3 by content (ADR 0020): a leftover
+    record and a leftover PDF pair when the PDF prints the full id and the
+    amount or vendor agrees. Stored per folder, so a resumed run re-reads
+    nothing; accepted pairs' results are stored like any other."""
+    report = pair_folder(ledger)
+    groups = build_groups(ledger)
+
+    def verify(gid: str, member: str, pdf_bytes: bytes, sha: str) -> GroupResult:
+        group = groups[gid]
+        return verify_paired_group(
+            batch=report.batch,
+            entity=report.entity,
+            pdf_member=member,
+            invoice_no_raw=gid,
+            group=group,
+            pdf_bytes=pdf_bytes,
+            sha=sha,
+            aliases=aliases.get(group.payee_code, frozenset()),
+            templates=templates,
+            render_cache=render_cache,
+            ocr_cache=ocr_cache,
+            readers=readers,
+            pairing_tier="guess",
+        )
+
+    with zipfile.ZipFile(ledger.folder.zip_path) as zf:
+        pairs = resolve_content_pairs(report, groups, zf, artifacts, verify)
+    return pair_folder(ledger, pairs) if pairs else report
+
+
+def _verify_routed(
+    *,
+    batch: str,
+    entity: str,
+    pdf_member: str,
+    invoice_no_raw: str,
+    group: Any,
+    pdf_bytes: bytes,
+    sha: str,
+    aliases: frozenset[str],
+    templates: TemplateStore,
+    render_cache: RenderCache,
+    ocr_cache: OcrCache,
+    readers: tuple[Any, Any],
+) -> GroupResult:
     gid = f"{batch}/{entity}/{invoice_no_raw}"
     payee_aliases = aliases | templates.aliases_for(group.payee_code)
     route = classify_pdf(pdf_bytes)
@@ -170,33 +259,72 @@ def run_headless(
         for folder in batch.folders:
             summary.folders += 1
             ledger = ledgers[(batch.batch_date, folder.folder)]
-            report = pair_folder(ledger)
+            report = pair_with_content(
+                ledger,
+                artifacts=artifacts,
+                aliases=aliases,
+                templates=templates,
+                render_cache=render_cache,
+                ocr_cache=ocr_cache,
+                readers=readers,
+            )
             duplicate_flags = record_duplicates(report, store)
             summary.duplicate_flags += len(duplicate_flags)
-            if report.blocking:
-                # Hard gate: nothing downstream runs for this folder (§4 0.6).
-                summary.blocked_folders += 1
+            # ADR 0020: pre-flight problems are reported per item; every
+            # verifiable group still verifies.
+            for problem in report.hard_failures:
                 rows.append(
                     {
                         "group_id": f"{report.batch}/{report.entity}",
-                        "triage": "BLOCKED",
-                        "detail": "; ".join(
-                            list(report.hard_failures)
-                            + list(report.orphan_pdfs)
-                            + list(report.orphan_groups)
-                        ),
+                        "triage": "PREFLIGHT",
+                        "detail": problem,
                     }
                 )
-                continue
+            for orphan in report.orphan_pdfs:
+                summary.unmatched_pdfs += 1
+                rows.append(
+                    {
+                        "group_id": f"{report.batch}/{report.entity}",
+                        "pdf": orphan,
+                        "triage": "UNMATCHED-PDF",
+                        "detail": "PDF has no matching ledger group",
+                    }
+                )
             groups = build_groups(ledger)
             with zipfile.ZipFile(folder.zip_path) as zf:
                 for pairing in report.groups:
-                    if pairing.pdf is None:
+                    if not pairing.verifiable:
+                        summary.unpaired_groups += 1
+                        if pairing.invoice_no_raw in report.orphan_groups:
+                            triage, detail = "NO-PDF", "no matching PDF"
+                        elif pairing.pdf is None:
+                            triage, detail = "MULTIPLE-PDFS", "several PDFs match this record"
+                        else:
+                            triage = "NOT-VERIFIED"
+                            detail = "ledger rows disagree on vendor, payee or date"
+                        rows.append(
+                            {
+                                "group_id": f"{report.batch}/{report.entity}/"
+                                f"{pairing.invoice_no_raw}",
+                                "payee_code": pairing.payee_code,
+                                "invoice_no": pairing.invoice_no_raw,
+                                "pdf": pairing.pdf or "",
+                                "expected_total": str(pairing.expected_total),
+                                "triage": triage,
+                                "detail": detail,
+                            }
+                        )
                         continue
+                    assert pairing.pdf is not None
                     summary.groups += 1
                     pdf_bytes = zf.read(pairing.pdf)
                     sha = pdf_sha256(pdf_bytes)
-                    cached = artifacts.load_result_raw(report.batch, report.entity, sha)
+                    cached = artifacts.load_result_raw(
+                        report.batch,
+                        report.entity,
+                        sha,
+                        f"{report.batch}/{report.entity}/{pairing.invoice_no_raw}",
+                    )
                     if cached is not None:
                         summary.resumed += 1
                         rows.append(_report_row_from_raw(cached))
@@ -218,6 +346,7 @@ def run_headless(
                         render_cache=render_cache,
                         ocr_cache=ocr_cache,
                         readers=readers,
+                        pairing_tier=pairing.tier,
                     )
                     artifacts.save_result(report.batch, report.entity, sha, result)
                     if result.triage == "verified":

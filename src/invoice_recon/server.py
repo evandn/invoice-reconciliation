@@ -28,10 +28,12 @@ from typing import Any, Awaitable, Callable
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 
+from .contentpair import stored_content_pairs
 from .extract import Extraction, extract_native, pdf_sha256
+from .invmatch import confirms_full_id, invoice_no_match
 from .jobs import JobManager
 from .ledger import FolderLedger, LedgerFormatError, LedgerRow, load_folder_ledger
-from .pairing import build_groups, pair_folder
+from .pairing import PairingReport, build_groups, multi_pdf_failure, pair_folder
 from .pipeline import build_alias_registry
 from .tokens import Bbox, Token
 from .zipwalk import Batch, EntityFolder, scan_batch
@@ -161,6 +163,17 @@ class ReviewState:
         loaded = load_folder_ledger(self.folder_of(batch_date, entity))
         with self._lock:
             return self._ledgers.setdefault(key, loaded)
+
+    def pairing(self, batch_date: str, entity: str) -> PairingReport:
+        """File-name tiers plus the stored tier-3 content pairs (ADR 0020) —
+        those are found by the background job; until then the folder shows
+        its leftovers as unmatched."""
+        ledger = self.ledger(batch_date, entity)
+        report = pair_folder(ledger)
+        pairs = stored_content_pairs(
+            report, build_groups(ledger), ledger.folder.zip_path, self.jobs.artifacts
+        )
+        return pair_folder(ledger, pairs) if pairs else report
 
     def aliases(self) -> dict[str, frozenset[str]]:
         """Corpus-wide alias registry over every loaded source (lazy — built
@@ -355,7 +368,30 @@ def create_app(
         for name in sorted(state.batches):
             batch = state.batches[name]
             triage_by_entity: dict[str, dict[str, int]] = {}
+            # ADR 0020: groups the pipeline can't verify (no PDF, or rows that
+            # disagree) need a human — they count as review; unmatched PDFs
+            # are reported per folder. Ledgers are cached, pairing is cheap.
+            unmatched: dict[str, int] = {}
+            verifiable: set[tuple[str, str | None]] = set()
+            for f in batch.folders:
+                try:
+                    report = state.pairing(batch.batch_date, f.entity)
+                except LedgerFormatError:
+                    continue
+                unmatched[f.entity] = len(report.orphan_pdfs)
+                unverifiable = sum(1 for g in report.groups if not g.verifiable)
+                if unverifiable:
+                    triage_by_entity.setdefault(f.entity, {"match": 0, "review": 0})[
+                        "review"
+                    ] += unverifiable
+                verifiable.update(
+                    (f"{batch.batch_date}/{f.entity}/{g.invoice_no_raw}", g.pdf)
+                    for g in report.groups
+                    if g.verifiable
+                )
             for raw in state.results(batch.batch_date):
+                if (str(raw["group_id"]), raw.get("pdf")) not in verifiable:
+                    continue  # stale: a group no longer paired, or paired anew
                 entity = str(raw["group_id"]).split("/")[1]
                 counts = triage_by_entity.setdefault(entity, {"match": 0, "review": 0})
                 # The UI's two-state rule: a group matches only when triage is
@@ -384,6 +420,7 @@ def create_app(
                             "pdfs": len(f.pdf_names),
                             "workbooks": len(f.xlsx_names),
                             "counts": triage_by_entity.get(f.entity),
+                            "unmatched_pdfs": unmatched.get(f.entity, 0),
                         }
                         for f in batch.folders
                     ],
@@ -405,16 +442,19 @@ def create_app(
             ledger = state.ledger(batch_date, entity)
         except LedgerFormatError as exc:
             raise HTTPException(422, str(exc)) from exc
-        report = pair_folder(ledger)
+        report = state.pairing(batch_date, entity)
         groups = build_groups(ledger)
-        results_by_gid = {
-            str(raw["group_id"]): raw for raw in state.results(batch_date)
+        # Keyed by (group, PDF): a PDF verified for another record in an
+        # earlier run (a content-matched swap) never shows up here.
+        results_by_key = {
+            (str(raw["group_id"]), raw.get("pdf")): raw for raw in state.results(batch_date)
         }
         group_rows = []
+        ids = [p.invoice_no_raw for p in report.groups]
         for pairing in report.groups:
             group = groups[pairing.invoice_no_raw]
             gid = f"{batch_date}/{entity}/{pairing.invoice_no_raw}"
-            raw = results_by_gid.get(gid)
+            raw = results_by_key.get((gid, pairing.pdf)) if pairing.verifiable else None
             group_rows.append(
                 {
                     "group_id": gid,
@@ -423,6 +463,7 @@ def create_app(
                     "pdf": pairing.pdf,
                     "pdf_name": pairing.pdf.rsplit("/", 1)[-1] if pairing.pdf else None,
                     "tier": pairing.tier,
+                    "verifiable": pairing.verifiable,
                     "excel": {
                         "date": group.invoice_date.isoformat(),
                         "vendor": group.vendor,
@@ -431,8 +472,10 @@ def create_app(
                     },
                     "rows": [_row_payload(row) for row in group.rows],
                     "result": _result_payload(raw),
+                    "may_belong_to": _may_belong_to(pairing.invoice_no_raw, raw, ids),
                 }
             )
+        multi_pdf_text = {multi_pdf_failure(g, p) for g, p in report.multi_pdf_groups}
         return {
             "batch": batch_date,
             "entity": entity,
@@ -449,11 +492,17 @@ def create_app(
                 ],
                 "orphan_pdfs": list(report.orphan_pdfs),
                 "orphan_groups": list(report.orphan_groups),
-                "hard_failures": list(report.hard_failures),
+                # Several-PDF records are shown grouped (multi_pdf_groups),
+                # not as raw failure text.
+                "hard_failures": [f for f in report.hard_failures if f not in multi_pdf_text],
+                "multi_pdf_groups": [
+                    {"invoice_no": gid, "pdfs": list(pdfs)}
+                    for gid, pdfs in report.multi_pdf_groups
+                ],
                 "warnings": [
                     {"code": w.code, "message": w.message} for w in report.warnings
                 ],
-                "blocking": report.blocking,
+                "needs_attention": report.needs_attention,
             },
             "groups": group_rows,
         }
@@ -623,6 +672,25 @@ def create_app(
         app.mount("/", StaticFiles(directory=ui_dist, html=True), name="ui")
 
     return app
+
+
+def _may_belong_to(own_id: str, raw: dict[str, Any] | None, ids: list[str]) -> str | None:
+    """The one other record of the folder whose full invoice number this PDF
+    prints under an invoice label, when it doesn't print its own — a hint the
+    two files may be swapped (ADR 0020). Suggest only: never re-pairs."""
+    if raw is None:
+        return None
+    number = raw["verdicts"]["invoice_no"]
+    printed = number.get("text")
+    if not printed or number["verdict"] == "match":
+        return None
+    printed = printed.lstrip("#")
+    hits = [
+        other
+        for other in ids
+        if other != own_id and confirms_full_id("match", invoice_no_match(other, printed))
+    ]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _result_payload(raw: dict[str, Any] | None) -> dict[str, Any] | None:

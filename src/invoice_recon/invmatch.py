@@ -34,6 +34,18 @@ def _strip_separators(s: str) -> str:
     return _SEPARATORS_RE.sub("", s)
 
 
+# Tiers under which the printed number still carries every character of the
+# ledger id (letters included) — only these confirm a *guessed* PDF pairing
+# (ADR 0020). `prefix` drops INV/#, `leading-zero` drops zeros: a PDF matched
+# that way doesn't prove the file the filename-digits guess picked.
+CONFIRMING_TIERS = frozenset({"exact", "unicode", "case", "separator"})
+
+
+def confirms_full_id(verdict: str, tier: str | None) -> bool:
+    """True when an invoice-# verdict shows the PDF prints the full ledger id."""
+    return verdict == "match" and tier in CONFIRMING_TIERS
+
+
 def invoice_no_match(ledger_id: str, printed: str) -> str | None:
     """Shallowest matching tier name, or None. Both sides fold progressively;
     AP-decoration strips apply to the *ledger* id (the decorated side)."""

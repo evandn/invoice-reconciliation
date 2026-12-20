@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  FileQuestion,
   Folder,
   FolderOpen,
   FolderUp,
@@ -36,19 +37,37 @@ import { Hint } from "@/components/ui/hint";
 import { cn, shortcut } from "@/lib/utils";
 import { api, Source, SourceFolder, StateCounts } from "./api";
 
-function CountBadges({ counts }: { counts: StateCounts }) {
+function CountBadges({
+  counts,
+  unmatched = 0,
+}: {
+  counts: StateCounts | null;
+  unmatched?: number; // PDFs with no ledger record (ADR 0020)
+}) {
   return (
-    <span className="flex shrink-0 gap-2 text-[11px] font-normal tabular-nums">
-      <Hint
-        tip={`${counts.match} invoice group${counts.match === 1 ? "" : "s"} fully matched — every field agrees with the PDF at high confidence.`}
-      >
-        <span className="text-emerald-700">✓{counts.match}</span>
-      </Hint>
-      {counts.review > 0 && (
+    <span className="flex shrink-0 items-center gap-2 text-[11px] font-normal tabular-nums">
+      {counts && (
         <Hint
-          tip={`${counts.review} invoice group${counts.review === 1 ? "" : "s"} need review — a value disagrees with the PDF, wasn't found, or matched with low confidence.`}
+          tip={`${counts.match} invoice group${counts.match === 1 ? "" : "s"} fully matched — every field agrees with the PDF at high confidence.`}
+        >
+          <span className="text-emerald-700">✓{counts.match}</span>
+        </Hint>
+      )}
+      {counts && counts.review > 0 && (
+        <Hint
+          tip={`${counts.review} invoice group${counts.review === 1 ? "" : "s"} need review — a value disagrees with the PDF, wasn't found, matched with low confidence, or has no matching PDF.`}
         >
           <span className="font-medium text-red-700">✗{counts.review}</span>
+        </Hint>
+      )}
+      {unmatched > 0 && (
+        <Hint
+          tip={`${unmatched} PDF${unmatched === 1 ? "" : "s"} with no matching record in the ledger — open the folder to check ${unmatched === 1 ? "it" : "them"}.`}
+        >
+          <span className="flex items-center gap-0.5 font-medium text-amber-700">
+            <FileQuestion className="size-3" />
+            {unmatched}
+          </span>
         </Hint>
       )}
     </span>
@@ -142,13 +161,13 @@ async function collectDropped(
 // Plain colored text, no backgrounds.
 function FolderStatus({ folder }: { folder: SourceFolder }) {
   const counts = folder.counts;
-  if (!counts)
+  if (!counts && folder.unmatched_pdfs === 0)
     return (
       <Hint tip="This folder has not been verified yet — results appear as the background verification progresses.">
         <span className="text-[11px] text-muted-foreground/60">pending</span>
       </Hint>
     );
-  return <CountBadges counts={counts} />;
+  return <CountBadges counts={counts} unmatched={folder.unmatched_pdfs} />;
 }
 
 function SourceStatus({ source }: { source: Source }) {
@@ -326,6 +345,10 @@ export function FileList({
             // Searching shows every hit — collapse state applies when idle.
             const isOpen = query.trim() !== "" || !collapsed.has(name);
             const totals = sourceCounts(source);
+            const unmatchedTotal = source.folders.reduce(
+              (sum, f) => sum + f.unmatched_pdfs,
+              0,
+            );
             return (
               <section key={name} role="treeitem" aria-expanded={isOpen}>
                 <div
@@ -377,7 +400,9 @@ export function FileList({
                   <SourceStatus source={source} />
                   {/* Aggregate counts only when the children are hidden —
                       expanded, each folder row carries its own. */}
-                  {!isOpen && totals && <CountBadges counts={totals} />}
+                  {!isOpen && (totals || unmatchedTotal > 0) && (
+                    <CountBadges counts={totals} unmatched={unmatchedTotal} />
+                  )}
                   {source.deletable && (
                     <button
                       className="rounded p-0.5 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"

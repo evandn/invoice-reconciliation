@@ -15,18 +15,24 @@ def _doctored(ledger: FolderLedger, pdf_names: tuple[str, ...]) -> FolderLedger:
     )
 
 
-# T27 — Hard gates: remove a PDF → group unpaired pre-flight; alien PDF →
-# orphan; duplicated (payee, invoice #) across batches → duplicate flag.
+# T27 (as amended by ADR 0020) — Pre-flight findings: remove a PDF → group
+# unpaired pre-flight and surfaced, while every other group stays verifiable;
+# alien PDF → orphan; duplicated (payee, invoice #) across batches →
+# duplicate flag. Findings need a human but no longer stop the folder.
 
 
-def test_t27_removed_pdf_blocks_preflight(
+def test_t27_removed_pdf_surfaces_only_that_group(
     corpus_ledgers: dict[str, FolderLedger],
 ) -> None:
     ledger = corpus_ledgers["04102026/04102026AFIPayable"]
     removed, *rest = ledger.folder.pdf_names
     report = pair_folder(_doctored(ledger, tuple(rest)))
     assert len(report.orphan_groups) == 1
-    assert report.blocking
+    assert report.needs_attention
+    (orphan,) = report.orphan_groups
+    others = [g for g in report.groups if g.invoice_no_raw != orphan]
+    assert others and all(g.verifiable for g in others)
+    assert not next(g for g in report.groups if g.invoice_no_raw == orphan).verifiable
 
 
 def test_t27_alien_pdf_is_an_orphan(corpus_ledgers: dict[str, FolderLedger]) -> None:
@@ -34,7 +40,8 @@ def test_t27_alien_pdf_is_an_orphan(corpus_ledgers: dict[str, FolderLedger]) -> 
     alien = ledger.folder.folder + "/zzzAlienVendor99999.pdf"
     report = pair_folder(_doctored(ledger, ledger.folder.pdf_names + (alien,)))
     assert report.orphan_pdfs == (alien,)
-    assert report.blocking
+    assert report.needs_attention
+    assert all(g.verifiable for g in report.groups)  # the alien stops nothing
 
 
 def test_t27_cross_batch_duplicate_flags(tmp_path: Path) -> None:

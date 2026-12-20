@@ -20,6 +20,7 @@ import { FileList } from "./FileList";
 import { Highlight, JumpTarget, PdfPanel } from "./PdfPanel";
 import { loadLastSearch, saveLastSearch } from "./router";
 import { Sheet } from "./Sheet";
+import { checkablePdfs, fileName, NoPdfPane, severalPdfsOf } from "./Unmatched";
 
 type PanelLayout = React.ComponentProps<typeof ResizablePanelGroup>["defaultLayout"];
 
@@ -181,6 +182,10 @@ export function App() {
     [folder, search.g],
   );
   const activeField: Field | null = search.f ?? null;
+  // A PDF opened from a folder notice (unmatched, or one of several matching
+  // one record) — only one still listed there, so a stale link falls back.
+  const selectedPdf: string | null =
+    search.p && folder && checkablePdfs(folder).includes(search.p) ? search.p : null;
   const explainOpen = selectedGroup != null && activeField != null;
 
   // Drive the collapsible explanation panel (a real resizable panel now) from
@@ -200,7 +205,7 @@ export function App() {
     (group: GroupRow, field: Field | null) => {
       void navigate({
         to: "/",
-        search: (prev) => ({ ...prev, g: group.group_id, f: field ?? undefined }),
+        search: (prev) => ({ ...prev, g: group.group_id, f: field ?? undefined, p: undefined }),
         replace: false,
       });
       if (field) {
@@ -209,6 +214,16 @@ export function App() {
       }
     },
     [navigate, jumpTo],
+  );
+
+  const selectPdf = useCallback(
+    (member: string) => {
+      void navigate({
+        to: "/",
+        search: (prev) => ({ ...prev, g: undefined, f: undefined, p: member }),
+      });
+    },
+    [navigate],
   );
 
   const selectFolder = useCallback(
@@ -249,7 +264,7 @@ export function App() {
           to: "/",
           search: (prev) => ({
             ...prev,
-            ...(activeField ? { f: undefined } : { g: undefined, f: undefined }),
+            ...(activeField ? { f: undefined } : { g: undefined, f: undefined, p: undefined }),
           }),
           replace: true,
         });
@@ -458,6 +473,8 @@ export function App() {
                             onSelect={selectGroup}
                             onVisibleChange={setVisibleIds}
                             searchRef={sheetSearchRef}
+                            selectedPdf={selectedPdf}
+                            onSelectPdf={selectPdf}
                           />
                         </ResizablePanel>
                         <ResizableHandle
@@ -521,7 +538,22 @@ export function App() {
               <ResizablePanel defaultSize="46%" minSize="28%">
                 <div className="flex h-full min-h-0 flex-col">
                   <div className="min-h-0 flex-1">
-                    {selectedGroup && selectedGroup.pdf && folder ? (
+                    {selectedPdf && folder ? (
+                      <PdfPanel
+                        batch={folder.batch}
+                        member={selectedPdf}
+                        pdfName={fileName(selectedPdf)}
+                        highlights={[]}
+                        jump={jump}
+                      />
+                    ) : selectedGroup && !selectedGroup.pdf && folder ? (
+                      <NoPdfPane
+                        group={selectedGroup}
+                        unmatchedPdfs={folder.preflight.orphan_pdfs}
+                        onSelectPdf={selectPdf}
+                        severalPdfs={severalPdfsOf(selectedGroup, folder)}
+                      />
+                    ) : selectedGroup && selectedGroup.pdf && folder ? (
                       <PdfPanel
                         batch={folder.batch}
                         member={selectedGroup.pdf}
@@ -531,9 +563,7 @@ export function App() {
                       />
                     ) : (
                       <div className="grid h-full place-items-center bg-muted/40 p-6 text-center text-muted-foreground">
-                        {selectedGroup
-                          ? "This invoice group has no paired PDF."
-                          : "Click a spreadsheet row to open its invoice PDF."}
+                        Click a spreadsheet row to open its invoice PDF.
                       </div>
                     )}
                   </div>

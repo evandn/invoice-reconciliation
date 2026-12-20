@@ -1,7 +1,7 @@
 # ADR 0010 — Stack: review UI & PDF viewer (gate D10)
 
 Date: 2026-07-11
-Status: accepted
+Status: accepted — extended by ADR 0015 (Tailwind v4 + shadcn/ui + TanStack on top of React + PDF.js).
 Milestone: M6
 
 ## Decision

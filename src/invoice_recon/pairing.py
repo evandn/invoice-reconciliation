@@ -7,12 +7,24 @@ ambiguous (spec §3.4). The ``Invoice #`` suffix alone identifies the PDF: the
 stem necessarily differ in length, so longest-match already breaks every
 possible collision, and 19 correct corpus pairings would fail a prefix check
 (``aficar2w…`` vs property ``aficar3w``). Residual ambiguity (identical ids
-after the punct strip) hard-fails to the report; never guess.
+after the punct strip) hard-fails to the report.
+
+Tier 3 — **guess** (ADR 0020): when file names leave a record and a PDF
+unmatched (ledger ``IN50410`` → ``…Acme50410.pdf``, a typo, two
+swapped files), the PDF's *content* can still pair them — it prints the full
+id and the amount or vendor agrees. Finding those pairs reads PDFs, so it lives
+in :mod:`.contentpair`; ``pair_folder`` applies the result it is given. The
+review UI shows such a pairing as "Guessed PDF: <file>".
+
+Pre-flight problems no longer stop a folder (ADR 0020): each group is verified
+on its own when :attr:`GroupPairing.verifiable`; everything else is surfaced
+for a human via :attr:`PairingReport.needs_attention`.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -21,11 +33,9 @@ from typing import Any, Literal
 from .ledger import FolderLedger, LedgerRow, WorkbookChecksum
 from .zipwalk import StructureWarning
 
-Tier = Literal["exact", "punct", "none"]
+Tier = Literal["exact", "punct", "guess", "none"]
 
 _TRAILING_PUNCT = ".,;: "
-
-
 @dataclass(frozen=True)
 class RowRef:
     """Row identity: (workbook, physical row index) — never content (§2)."""
@@ -91,10 +101,16 @@ class GroupPairing:
     expected_total: Decimal
     homogeneity_ok: bool
 
+    @property
+    def verifiable(self) -> bool:
+        """Verified on its own (ADR 0020): it has exactly one PDF and its rows
+        agree on vendor, payee and date. Other groups are surfaced instead."""
+        return self.pdf is not None and self.homogeneity_ok
+
 
 @dataclass(frozen=True)
 class PairingReport:
-    """§2 ``PairingReport`` contract core — the blocking pre-flight gate."""
+    """§2 ``PairingReport`` contract core — the pre-flight report."""
 
     batch: str
     entity: str
@@ -104,10 +120,16 @@ class PairingReport:
     checksums: tuple[WorkbookChecksum, ...]
     warnings: tuple[StructureWarning, ...]
     hard_failures: tuple[str, ...]
+    # Records claimed by more than one PDF: (invoice #, those PDFs). Each is
+    # also a hard failure (see :func:`multi_pdf_failure`); the review UI
+    # shows these grouped, with every PDF openable.
+    multi_pdf_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
-    def blocking(self) -> bool:
-        """True ⇒ a human resolves before anything downstream runs (§4 Stage 0.6)."""
+    def needs_attention(self) -> bool:
+        """True ⇒ something here needs a human (§4 Stage 0.6 as amended by
+        ADR 0020). It no longer stops the folder: verifiable groups still
+        verify, and the review UI surfaces each problem where it occurs."""
         return bool(self.orphan_pdfs or self.orphan_groups or self.hard_failures)
 
 
@@ -167,7 +189,17 @@ def _match_pdf(
     return None, "none", []
 
 
-def pair_folder(ledger: FolderLedger) -> PairingReport:
+def multi_pdf_failure(gid: str, pdfs: list[str] | tuple[str, ...]) -> str:
+    """The hard-failure text for a record claimed by several PDFs."""
+    return f"group {gid!r} matched by multiple PDFs: {list(pdfs)}"
+
+
+def pair_folder(
+    ledger: FolderLedger, content_pairs: Mapping[str, str] | None = None
+) -> PairingReport:
+    """Pair a folder's PDFs with its records. ``content_pairs`` ({record: pdf},
+    from :func:`.contentpair.resolve_content_pairs`) adds tier 3; a pair whose
+    record or PDF tiers 1–2 already matched is ignored."""
     folder = ledger.folder
     groups = build_groups(ledger)
     warnings: list[StructureWarning] = []
@@ -213,8 +245,16 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
         else:
             orphan_pdfs.append(pdf)
 
+    # Tier 3 — guess, by content: only what tiers 1–2 left unmatched on both
+    # sides (a stale stored pair can't take a file-name match away).
+    for gid, pdf in (content_pairs or {}).items():
+        if gid in groups and gid not in pdf_of_group and pdf in orphan_pdfs:
+            pdf_of_group[gid].append((pdf, "guess"))
+            orphan_pdfs.remove(pdf)
+
     pairings: list[GroupPairing] = []
     orphan_groups: list[str] = []
+    multi_pdf_groups: list[tuple[str, tuple[str, ...]]] = []
     for gid, group in groups.items():
         if not group.homogeneity_ok:
             hard_failures.append(
@@ -222,9 +262,9 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
             )
         matches = pdf_of_group.get(gid, [])
         if len(matches) > 1:
-            hard_failures.append(
-                f"group {gid!r} matched by multiple PDFs: {[m for m, _ in matches]}"
-            )
+            pdfs = tuple(m for m, _ in matches)
+            multi_pdf_groups.append((gid, pdfs))
+            hard_failures.append(multi_pdf_failure(gid, pdfs))
         paired_pdf: str | None = None
         tier: Tier = "none"
         if len(matches) == 1:
@@ -252,6 +292,7 @@ def pair_folder(ledger: FolderLedger) -> PairingReport:
         checksums=tuple(wb.checksum for wb in ledger.workbooks),
         warnings=tuple(warnings),
         hard_failures=tuple(hard_failures),
+        multi_pdf_groups=tuple(multi_pdf_groups),
     )
 
 
@@ -285,4 +326,7 @@ def report_to_dict(report: PairingReport) -> dict[str, Any]:
         ],
         "warnings": [{"code": w.code, "message": w.message} for w in report.warnings],
         "hard_failures": list(report.hard_failures),
+        "multi_pdf_groups": [
+            {"invoice_no": gid, "pdfs": list(pdfs)} for gid, pdfs in report.multi_pdf_groups
+        ],
     }

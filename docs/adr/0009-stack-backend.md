@@ -1,7 +1,7 @@
 # ADR 0009 — Stack: review backend (gate D9)
 
 Date: 2026-07-11
-Status: accepted
+Status: accepted — amended by ADR 0014: the app is read-only; there are no decisions, audit log or corrections state.
 Milestone: M6
 
 ## Decision

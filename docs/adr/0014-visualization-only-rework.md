@@ -1,7 +1,7 @@
 # 0014 — Visualization-only review, suffix-only pairing, UI rework
 
 Date: 2026-07-12
-Status: accepted
+Status: accepted — decision 2 (suffix-only pairing) amended by ADR 0020: a fenced tier-3 guess pairs dropped-letter-prefix ids.
 
 ## Context
 

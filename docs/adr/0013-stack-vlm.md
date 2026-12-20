@@ -1,7 +1,7 @@
 # ADR 0013 — Stack: VLM escalation tier (gate D13)
 
 Date: 2026-07-11
-Status: accepted
+Status: accepted — amended by ADR 0014: the §11 dataset this cites was removed with write-back; a future VLM needs another benchmark.
 Milestone: M7
 
 ## Decision

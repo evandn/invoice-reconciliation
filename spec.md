@@ -11,6 +11,8 @@
 
 > **v7 amendment (2026-08-16, `docs/adr/0019`).** The Stage-3 **arithmetic-role assignment** (§4 Stage 3, §8) is implemented: every amount candidate gets a document role (summand / chain intermediate / total-like) and the amount due is assigned blind from label strength, arithmetic (addition chains `subtotal+tax=total`, subtraction chains `total−payment=balance`, line-item column sums), repetition, and position — repetition and position corroborate but never qualify a value alone. Ladder step 1 compares Σ(rows) to the **assigned slot**; a confidently different assignment is a **verified mismatch** grounded at the printed total (the 13 HGR keying errors), and a Σ that prints as a *non-summand* value while the assignment differs **surfaces both** for a human (Athens' keyed CURRENT CHARGES; a keyed pre-tax subtotal). Re-measured constants (T12/T13): step 1 = 1,187 · verified mismatches = 13 · surface-both = 6; subset reconciliation survives as evidence attached to those verdicts, and as a verdict only behind a weak assignment (zero corpus instances). Phantom qty+rate token joins are no longer amount candidates.
 
+> **v8 amendment (2026-12-20, `docs/adr/0020`).** Pre-flight no longer stops a folder (§4 Stage 0.6, Stage 7, T27): every record with exactly one PDF and homogeneous rows verifies on its own; everything else is surfaced *where it occurs*. Unmatched PDFs are listed one per line and open in the viewer (`?p=` deep link); a record without a PDF carries its own red line. Pairing gains **tier 3 — guess, by content** (§4 Stage 0.4) for what file names leave unmatched on both sides — a dropped letter prefix (ledger `IN50410` ↔ `…Acme50410.pdf`), a typo, swapped files: a leftover PDF pairs with a leftover record when it prints the full ledger id (letters kept) and the amount or vendor agrees, one-to-one. File names stay the first match, keeping the Number check independent. A file-name pairing whose PDF prints another record's number gets a "PDF probably belongs to record …" hint, never a re-pair.
+
 ---
 
 ## 0. How to use this spec (instructions to the implementing agent)
@@ -83,7 +85,7 @@ Vocabulary used everywhere; implement these as typed structures. Amounts are `De
 ```
 PairingReport   {batch, entity, groups: [GroupPairing], orphan_pdfs[], orphan_groups[],
                  checksum: [{workbook, ok, expected, cached}], warnings[], hard_failures[]}
-GroupPairing    {invoice_no_raw, rows: [{workbook, row_idx}], pdf, tier: exact|punct|none,
+GroupPairing    {invoice_no_raw, rows: [{workbook, row_idx}], pdf, tier: exact|punct|guess|none,
                  prefix_ok: bool, expected_total, homogeneity_ok}
 Extraction      {pdf_sha256, route, pages: [{page, tokens: [Token], coherence: {chars, clean_ratio, vocab_hits}}]}
 Assignment      {slot: date|invoice_no|amount_due|vendor|line_items, value_raw, value_typed,
@@ -195,11 +197,12 @@ flowchart TD
 4. **Pair each PDF — tiered suffix match, exact first.** Case-insensitive; **record the tier**:
    - **Tier 1 (exact):** the row's raw `Invoice #` is a suffix of the filename stem (1,265/1,266).
    - **Tier 2 (punct):** suffix after stripping trailing `.,;: ` from the ledger id (1/1,266: `45545.`).
+   - **Tier 3 (guess, by content)** *(v8, ADR 0020)*: only between groups and PDFs both left unmatched by tiers 1–2 — a pair is accepted when verifying it finds the full ledger id printed (letters kept) **and** the amount or vendor agrees, one-to-one, for ids of ≥4 characters. Runs where PDFs are read (background job, headless run) and is stored per folder. Not needed in the 16 corpus batches re-checked for v8 (no leftovers); first seen in a later batch (PDFs named without their ids' `IN` prefix).
    - **Never pre-normalize before tier 1.** The Olsen pair (§3.4) is two *distinct* invoices whose ledger ids and filename stems differ only by a trailing dot; normalization-first would pair both PDFs ambiguously. Exact-first keeps both unambiguous.
    - **Collision rule:** if a stem suffix-matches multiple ids (observed once: `…186784` matches `186784` and `84`), prefer the **longest**; corroborate with the `Property`-prefix; if still ambiguous, hard-fail to the report — never guess.
    - **`Property` prefix is corroboration/tie-break only** (19 correct pairings fail it). Unique suffix + failed prefix ⇒ pair with a low-severity warning.
 5. **Build invoice groups** (rows sharing a raw `Invoice #`, across the folder's workbooks). Expected total = Σ(amounts), possibly negative. **Consistency gate:** homogeneous in `Vendor`, `Payee Code`, `Invoice Date` (held 1,266/1,266); **`Property` may vary** (multi-property invoices). Heterogeneity in the gated three ⇒ surface, don't merge.
-6. **Hard gate — blocking pre-flight report** before any extraction: unpaired PDFs, unpaired groups, ambiguities, checksum failures, heterogeneous groups. Clean on the whole corpus — a future hit is a real problem for a human.
+6. **Pre-flight report** before any extraction: unpaired PDFs, unpaired groups, ambiguities, checksum failures, heterogeneous groups. Clean on the whole corpus — a future hit is a real problem for a human. *(v8, ADR 0020: the gate is per record, not per folder — a record with exactly one PDF and homogeneous rows verifies regardless; every problem is surfaced on its own item: unmatched PDFs listed and openable, a red line under each record without a PDF.)*
 7. **Cross-batch duplicate check.** Persist (payee code, raw invoice #) across batches; flag recurrences as possible duplicate payments (clean baseline: zero in 26 batches). Also emit a low-severity note when two groups in one folder collide after punctuation-normalization (the Olsen pair — same vendor, same printed number, legitimately distinct invoices).
 
 ### Stage 1 — Classification & rendering (per PDF)
@@ -256,7 +259,7 @@ Side rules: per-portion localization on ordinary splits is **soft corroboration 
 
 ### Stage 7 — Review UI
 
-- **Blocking pre-flight screen** per batch: composition stats (entities, workbooks incl. supplements, rows, groups, digital/scan/garbled mix), checksums, duplicate-check hits, every orphan/ambiguity with resolve-or-exclude.
+- **Pre-flight screen** per batch *(no longer blocking — v8, ADR 0020)*: composition stats (entities, workbooks incl. supplements, rows, groups, digital/scan/garbled mix), checksums, duplicate-check hits, every orphan/ambiguity with resolve-or-exclude.
 - **The invoice group is the queue unit.** Card: vendor, invoice #, derived Σ vs printed total (incl. "pays 7 of 12 lines" framing), rows as chips (amount + expense account + property). A 41-row HGR group is one decision. Credit memos render distinctly (parentheses, icon + color — never color alone).
 - **Split view, linked highlighting:** Excel rows left, rendered PDF right; field click → page jump (up to 20 pp.), zoom, highlight; thumbnails; highlight survives zoom/pan.
 - **Diff presentation:** Excel value struck through, PDF value beside, region highlighted. **Evidence panel:** readers + agreement, confidences, arithmetic, glyph crop, invoice-# tier, ladder step, pairing tier + filename — auditor-grade provenance.
@@ -558,7 +561,7 @@ Exact counts for this corpus; run against `invoices/` in place. Milestone mappin
 | T24 | Identical-amount distinct invoices | Blue Air `500006207`/`500006208` (both 1,330.00) and HGR's repeated 595.00/4,165.00 verify independently with per-file grounding |
 | T25 | Write-back round-trip | Correct one Amount (by physical row index) → title row, I/O/P byte-identical, formats, live `=SUM` all survive; cell highlighted + commented; `(2).xlsx` written back as its own file |
 | T26 | Blindness property | Corrupt one Excel Amount in a fixture copy → extraction output bit-identical; verified mismatch reported with the true printed value |
-| T27 | Hard gates | Remove a PDF → group unpaired pre-flight, nothing downstream runs; alien PDF → orphan; duplicated (payee, invoice #) across batches → duplicate flag |
+| T27 | Hard gates | Remove a PDF → group unpaired pre-flight and surfaced, *every other group still verifies (v8, ADR 0020 — was "nothing downstream runs")*; alien PDF → orphan, listed; duplicated (payee, invoice #) across batches → duplicate flag |
 | T28 | No egress | Full 26-batch headless run with network disabled; only the outputs directory written |
 
 ---

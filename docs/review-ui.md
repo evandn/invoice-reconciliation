@@ -22,7 +22,9 @@ Three resizable panels (drag the dividers; sizes persist):
    date prefix disagrees with its batch; naming is a warning, never
    identity), live verification progress, aggregate status counts *only
    while collapsed*, and the remove button; children are their entity
-   folders with per-folder counts, the selected one tinted blue. Every
+   folders with per-folder counts, the selected one tinted blue. An amber
+   file-with-question-mark count marks unmatched PDFs (PDFs with no ledger
+   record) in a folder. Every
    status glyph explains itself on hover. All rows share one single-line
    height; counts are plain colored text (green ✓ match · red ✗ review);
    collapse state persists; the search box is a plain substring filter and
@@ -56,6 +58,28 @@ Three resizable panels (drag the dividers; sizes persist):
    do — AP-decorated ids like ledger `41818-1` vs printed `41818` always
    land in review with the printed value shown and the reasoning in the
    explanation panel.
+   **Pairing problems are shown where they occur** (ADR 0020) and never stop
+   the folder — every other record still verifies. Above the spreadsheet, one
+   amber notice lists everything that needs a manual check: the PDFs that
+   have no ledger record, then each record that matches more than one PDF
+   with its PDFs — every PDF one per line; click one to open it in the
+   viewer — then any other pre-flight problem (ledger total check, ambiguous
+   pairing). Under an affected record, one colored line says what happened:
+   - green `Guessed PDF: <file>` — no file name matched (e.g. it left out the
+     id's letters, `IN50410` → `…Acme50410.pdf`), but this PDF prints the
+     full id and its amount or vendor agrees, so it was paired by content
+     (found by the background job — until it finishes, the record shows
+     "No matching PDF");
+   - red `Guessed PDF: <file>` — verification no longer finds the full id;
+     never counted as a match;
+   - red `PDF probably belongs to record <id>` — the file name matched, but the
+     PDF prints another record's number instead: the two files may be swapped
+     (a hint; nothing is re-paired);
+   - red `No matching PDF` — selecting the record lists the
+     unmatched PDFs as candidates ("could it be one of these?");
+   - red `Several PDFs match this record` — selecting the record lists those
+     PDFs; or red `Not verified: ledger rows disagree on vendor, payee or
+     date`.
    Review rows carry a thin red left edge and review values read in red — at
    the same size and weight as the Excel value above them, so only the color
    changes and the two lines compare glyph-for-glyph; matched rows carry no
@@ -104,7 +128,8 @@ Excel-value locations.
 
 ## URL state & persistence
 
-The review position lives in the URL (`?b=<batch>&e=<entity>&g=<group>&f=<field>`)
+The review position lives in the URL (`?b=<batch>&e=<entity>&g=<group>&f=<field>`,
+or `&p=<zip member>` for a PDF opened from a folder note)
 — every position is deep-linkable and refresh-proof. A bare URL restores the
 last position; panel sizes and the sidebar state persist too.
 
@@ -119,7 +144,8 @@ Double-click any file-list item to select its name for copying.
 ## Behind the scenes
 
 Verification runs in a single background worker per server (spec §4 stages,
-suffix-only pairing per ADR 0014). Full-page OCR is precomputed during
+suffix pairing per ADR 0014 plus the by-content guessed-PDF tier and per-record
+gating of ADR 0020). Unmatched PDFs get their OCR warmed after the folder's records. Full-page OCR is precomputed during
 verification so the viewer's supplemental text is instant (ADR 0016);
 artifacts, renders, and OCR tokens are cached under `<out>/` and keyed by
 content hash, so restarts and re-uploads never redo finished work.
