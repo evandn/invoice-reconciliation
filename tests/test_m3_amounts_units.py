@@ -146,3 +146,55 @@ def test_bare_total_outranks_qualified_section_total() -> None:
     analysis = analyze_amounts(_cands(_page(lines)))
     assert analysis.assignment is not None
     assert analysis.assignment.value == Decimal("211.13")
+
+
+def _placed(rows: list[tuple[int, int, str]]) -> PageExtraction:
+    """Words at explicit positions: (x, y, text) per line, words spaced as in
+    `_page` — for layouts where column alignment matters."""
+    tokens = []
+    for x, y, line in rows:
+        for word in line.split():
+            width = max(30, 9 * len(word))
+            tokens.append(
+                Token(text=word, page=1, bbox=(x, y, x + width, y + 12), source="native")
+            )
+            x += width + 12
+    return PageExtraction(
+        page=1,
+        kind="digital",
+        tokens=tuple(tokens),
+        coherence=Coherence(chars=999, clean_ratio=1.0, vocab_hits=99),
+    )
+
+
+def test_weak_total_with_ledger_sum_printed_surfaces_the_disagreement() -> None:
+    # Graves 812503: the ledger 1094.95 prints under a `Total` column header
+    # and as the Outstanding Balance, while a typo'd `Total 1094.45` closes the
+    # itemized list and wins a weak assignment. That is not subset billing:
+    # the reviewer must see 1094.45 (grounded) with both 1094.95 printings as
+    # Excel hits — never a "pays 1 of 1 lines" match echoing the ledger value.
+    page = _placed(
+        [
+            (400, 370, "Description Of Work"),
+            (840, 370, "Total"),
+            (40, 390, "The technician replaced the flush valve"),
+            (819, 390, "$1094.95"),
+            (40, 420, "Warranty: one year on connections."),
+            (40, 600, "Labor $440"),
+            (40, 615, "Material $580"),
+            (40, 630, "Fuel $20"),
+            (40, 645, "Admin $10"),
+            (40, 660, "Sales tax $44.95"),
+            (40, 676, "Total 1094.45"),
+            (40, 709, "Outstanding Balance $1094.95"),
+            (40, 738, "Late fees are $25.00 for invoices up to $500.00"),
+            (40, 752, "and $50.00 for invoices $500.00 or greater."),
+        ]
+    )
+    verdict, _ = _verify_amount(_group(["1094.95"]), _cands(page))
+    assert verdict.verdict == "unverified"
+    assert "pays" not in verdict.detail
+    assert verdict.text == "1094.45"
+    assert verdict.bbox is not None and verdict.bbox[1] == 676  # the typo'd Total
+    assert len(verdict.excel_hits) == 2
+    assert all("1,094.95" in hit.note for hit in verdict.excel_hits)

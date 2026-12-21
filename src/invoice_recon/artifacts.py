@@ -50,8 +50,10 @@ from .verify import GroupResult
 # the document's assigned amount due, confidently different totals are
 # verified mismatches with subset framing as evidence, a Σ printing as any
 # non-summand value surfaces both, and phantom qty+rate token joins are
-# no longer amount candidates.
-ARTIFACT_VERSION = 15
+# no longer amount candidates; v16: under a weak assignment, a Σ printing as
+# a non-summand value surfaces the likeliest total instead of a "pays N of M
+# lines" subset match (Graves 812503).
+ARTIFACT_VERSION = 16
 
 
 class ArtifactStore:

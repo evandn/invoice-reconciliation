@@ -251,8 +251,12 @@ def _verify_amount(
 
     # Weak assignment — not enough to accuse (or to headline in a
     # surface-both claim). Subset evidence if it exists, else surface the
-    # likeliest total softly, grounding any ledger-amount printings.
-    if step2 is not None:
+    # likeliest total softly, grounding any ledger-amount printings. A Σ that
+    # prints outside any line-item table is not subset billing: it is the
+    # disagreement itself (Graves 812503: `Outstanding Balance $1094.95` vs a
+    # typo'd `Total 1094.45`), so the reviewer must see the likeliest total,
+    # not a "pays 1 of 1 lines" match that echoes the ledger value.
+    if step2 is not None and not any(is_expected(v) for v in analysis.non_summand_values):
         return step2, 2
     weak_hits = _equality_hits(group, cands, analysis, credit_ok)
     return (
